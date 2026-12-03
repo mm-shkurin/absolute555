@@ -1,0 +1,11 @@
+# Override for MinIO images built from GitHub binaries (no `mc` in PATH).
+# Official quay image uses `mc ready local`; binary-built image uses curl.
+# Compose: -f docker-compose.yml -f docker-compose.edge.yml -f docker-compose.minio-health.yml
+services:
+  minio:
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
