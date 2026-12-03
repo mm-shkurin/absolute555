@@ -1,7 +1,7 @@
 // Карточка объявления и карта замеров — то, ради чего человек и приходит на площадку.
-import { afterAll, beforeAll, describe, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { WebDriver } from 'selenium-webdriver'
-import { DESKTOP, openBrowser, resize } from '../driver'
+import { BASE_URL, DESKTOP, openBrowser, resize } from '../driver'
 import { FeedStatements } from '../statements/FeedStatements'
 import { ListingStatements } from '../statements/ListingStatements'
 
@@ -26,6 +26,44 @@ describe('Карточка объявления', () => {
     await feed.openFeedFromHeader()
     await feed.openFirstCard()
   }
+
+  it('владелец видит, когда его объявление проверили', async () => {
+    await feed.openApp()
+    // Своё объявление — третье в ленте фикстур: у первого владелец другой, и владельцу
+    // вместо панели управления показалась бы колонка торга.
+    await driver.get(`${BASE_URL}/listings/l3`)
+
+    await listing.assertOwnerPanelShown()
+    await listing.assertDecidedByModeratorShown()
+  })
+
+  it('кадр листается стрелкой прямо в карточке', async () => {
+    await openListing()
+    const first = await listing.currentShotNumber()
+
+    await listing.nextShotByArrow()
+
+    expect(await listing.currentShotNumber()).toBe(first + 1)
+  })
+
+  it('кадр листается жестом — тем же, что на телефоне', async () => {
+    await openListing()
+    const first = await listing.currentShotNumber()
+
+    await listing.swipeShot(-120)
+
+    expect(await listing.currentShotNumber()).toBe(first + 1)
+  })
+
+  it('пожаловаться можно словом, а не только значком', async () => {
+    await openListing()
+
+    // Три точки в углу человек не находил: подписи нет, а title не существует на
+    // телефоне. Проверяется именно подписанный вход внизу карточки.
+    await listing.complainFromBottom()
+
+    await listing.assertComplaintSheetShown()
+  })
 
   it('вошедший покупатель видит цену и продавца', async () => {
     await openListing()
@@ -57,15 +95,13 @@ describe('Карточка объявления', () => {
     await listing.assertGalleryClosed()
   })
 
-  // Карты замеров на сервере нет вовсе — ни ручки, ни поля: история 14. До неё карточка
-  // честно не обещает карту, и открывать в этих трёх сценариях нечего.
-  it.skip('из карточки открывается карта замеров', async () => {
+  it('из карточки открывается карта замеров', async () => {
     await openListing()
     await listing.openThicknessMap()
     await listing.assertSchematicShown()
   })
 
-  it.skip('панель карты выбирается из списка и подсвечивается на схеме', async () => {
+  it('панель карты выбирается из списка и подсвечивается на схеме', async () => {
     await openListing()
     await listing.openThicknessMap()
     await listing.assertNoPanelSelected()
@@ -75,10 +111,21 @@ describe('Карточка объявления', () => {
     await listing.assertPanelHighlightedOnSchematic('hood', 3)
   })
 
-  it.skip('незамеренная панель говорит об этом, а не молчит', async () => {
+  it('незамеренная панель говорит об этом, а не молчит', async () => {
     await openListing()
     await listing.openThicknessMap()
-    await listing.selectPanelFromList('door-rr')
+    await listing.selectPanelFromList('rear_right_door')
     await listing.assertPanelDetail('не замерена')
+  })
+
+  it('гость видит карточку, но торг за стеной входа', async () => {
+    await feed.openAppAsGuest()
+    await feed.openFeedFromHeader()
+    await feed.openFirstCard()
+    await listing.assertViewerMode('guest')
+    await listing.assertSignInWallOnOffer()
+    // Гостевой режим держится в заглушке между переходами — снимаем, чтобы следующий
+    // файл сценариев не начинался гостем.
+    await feed.leaveGuestMode()
   })
 })

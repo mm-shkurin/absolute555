@@ -7,6 +7,13 @@
 # All ports and credentials come from infra/.env (gitignored; copy from
 # infra/.env.example). No literals below, and no container_name, so several
 # checkouts can run side by side on one host.
+#
+# Наружу смотрят только фронтенд и API объектного хранилища. Postgres, Redis и консоль
+# MinIO хост-портов не имеют: в сети compose они доступны друг другу по именам сервисов,
+# а опубликованный порт на сервере — это открытая в интернет база, если между ней и
+# интернетом не встал firewall, о котором никто не вспомнил. Для разработки порты
+# возвращает docker-compose.override.yml — compose подхватывает его сам, он в .gitignore,
+# и на сервере его просто нет.
 
 name: absolute
 
@@ -20,8 +27,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "${POSTGRES_HOST_PORT}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -34,16 +39,17 @@ services:
     command: redis-server --appendonly yes --appendfsync everysec
     volumes:
       - redis_data:/data
-    ports:
-      - "${REDIS_HOST_PORT}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  # quay.io и приколотый выпуск. Образы MinIO удалены с Docker Hub, и подвижный latest
+  # ровно это и скрывал: пока он тянулся из кэша, всё работало, а на чистой машине стек
+  # переставал подниматься по причине, не связанной с кодом.
   minio:
-    image: minio/minio:latest
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
     restart: unless-stopped
     command: server --console-address ":9001" /data
     environment:
@@ -51,9 +57,11 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     volumes:
       - minio_data:/data
+    # Только API. Он публичен по назначению: браузер забирает по этому адресу фотографии
+    # из открытого бакета (PUBLIC_PHOTO_BASE_URL). Консоль на 9001 — панель управления
+    # хранилищем, ей наружу делать нечего; она поднимается локальным override.
     ports:
       - "${MINIO_HOST_PORT}:9000"
-      - "${MINIO_CONSOLE_HOST_PORT}:9001"
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
       interval: 10s
@@ -64,7 +72,7 @@ services:
   # fails against a bucket that was never created — MinIO has no
   # MINIO_DEFAULT_BUCKETS, that variable only works in the bitnami image.
   minio-init:
-    image: minio/mc:latest
+    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
     depends_on:
       minio:
         condition: service_healthy
@@ -78,6 +86,10 @@ services:
              echo 'bucket ready'"
 
   backend:
+    # Тег по умолчанию — latest, чтобы локальная сборка работала как раньше. На сервере
+    # APP_TAG — это sha коммита: развёртывание тянет ровно тот образ, который собрал и
+    # проверил прогон, а не пересобирает похожий.
+    image: ghcr.io/mm-shkurin/absolute555/backend:${APP_TAG:-latest}
     build:
       context: ..
       dockerfile: infra/docker/backend.Dockerfile
@@ -86,8 +98,11 @@ services:
     # process environment first, so no backend/.env file is needed in the image.
     env_file:
       - .env
+    # На петлю, а не на все адреса: снаружи бэкенд доступен через nginx фронтенда,
+    # который проксирует /api. Опубликованный наружу порт обходил бы его вместе со
+    # всем, что на нём настроено.
     ports:
-      - "${BACKEND_HOST_PORT}:8000"
+      - "127.0.0.1:${BACKEND_HOST_PORT}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -119,10 +134,15 @@ services:
       - ../backend/app:/app/app
       - ../backend/tests:/app/tests
       - ../backend/pytest.ini:/app/pytest.ini
+      # Без этого файла замер покрытия врёт вдвое: приложение работает в отдельном
+      # потоке TestClient и внутри greenlet'ов SQLAlchemy, и coverage без настройки
+      # concurrency их не видит — сервис с зелёными тестами показывал 39 процентов.
+      - ../backend/.coveragerc:/app/.coveragerc
 
   # Same image as backend, different command. Migrations are not re-run here —
   # the backend service owns them.
   worker:
+    image: ghcr.io/mm-shkurin/absolute555/backend:${APP_TAG:-latest}
     build:
       context: ..
       dockerfile: infra/docker/backend.Dockerfile
@@ -146,6 +166,7 @@ services:
         condition: service_healthy
 
   frontend:
+    image: ghcr.io/mm-shkurin/absolute555/frontend:${APP_TAG:-latest}
     build:
       context: ..
       dockerfile: infra/docker/frontend.Dockerfile

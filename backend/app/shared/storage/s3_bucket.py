@@ -1,6 +1,6 @@
 """Getting to the bucket: the client, the bucket itself, and object keys.
 
-Split out of S3Service when that file passed the 200-line limit. None of it needs the
+None of it needs the
 service's state, and the public-read policy is the kind of thing worth finding in one
 place rather than inside a constructor.
 """
@@ -8,10 +8,11 @@ place rather than inside a constructor.
 import json
 import uuid
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import boto3
 
-from app.core.config import MinioSettings
+from app.core.config_storage import MinioSettings
 
 
 def build_client(settings: MinioSettings):
@@ -19,16 +20,17 @@ def build_client(settings: MinioSettings):
         "s3",
         aws_access_key_id=settings.minio_root_user,
         aws_secret_access_key=settings.minio_root_password,
-        endpoint_url=settings.minio_endpoint_url,
+        endpoint_url=endpoint_url(settings),
     )
 
 
 def public_base_url(settings: MinioSettings) -> str:
     # Photo links are handed to browsers over https; the internal endpoint is plain http.
-    endpoint = str(settings.minio_endpoint_url)
-    if endpoint.startswith("http://"):
-        return endpoint.replace("http://", "https://").rstrip("/")
-    return endpoint.rstrip("/")
+    return as_https(str(endpoint_url(settings))).rstrip("/")
+
+
+def as_https(url: str) -> str:
+    return urlsplit(url)._replace(scheme="https").geturl()
 
 
 def ensure_bucket_exists(client, bucket: str, public: bool) -> None:
@@ -69,3 +71,10 @@ def _read_policy(bucket: str) -> str:
             ],
         }
     )
+
+
+def endpoint_url(settings) -> str:
+    """MINIO_ENDPOINT_URL, or the MinIO service inside the compose network."""
+    if settings.minio_endpoint_url:
+        return settings.minio_endpoint_url
+    return urlunsplit(("http", f"{settings.minio_network_name}:{settings.minio_port}", "", "", ""))

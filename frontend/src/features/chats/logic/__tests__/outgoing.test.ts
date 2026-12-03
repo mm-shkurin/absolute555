@@ -3,7 +3,10 @@ import { toDialogs } from '../conversation'
 import type { ChatWire } from '../../api/chatsApi'
 
 const chat = (over: Partial<ChatWire> = {}): ChatWire => ({
+  counterparty_avatar: null,
+  listing_photo: null,
   id: 'd1',
+  subject: 'listing',
   counterparty_name: 'Иван',
   listing_id: 'c1',
   listing_title: 'Toyota Camry',

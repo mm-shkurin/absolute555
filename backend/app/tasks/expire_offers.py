@@ -14,7 +14,8 @@ from loguru import logger
 from sqlalchemy import update
 
 from app.db.database import get_db_session
-from app.features.offer.models.offer import Offer, OfferStatus
+from app.features.offer.models.offer import Offer
+from app.features.offer.domain.statuses import OfferStatus
 
 
 async def expire_stale_offers(ctx: dict) -> dict:
@@ -31,5 +32,5 @@ async def expire_stale_offers(ctx: dict) -> dict:
         await db.commit()
 
     if lapsed.rowcount:
-        logger.info(f"offers expired: {lapsed.rowcount}")
+        logger.info("offers expired: {}", lapsed.rowcount)
     return {"expired": lapsed.rowcount}

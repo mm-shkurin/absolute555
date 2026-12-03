@@ -1,0 +1,51 @@
+// Отзыв о состоявшейся сделке: оценка и текст. Оценка обязательна, текст — нет: звёзды
+// сравнимы между продавцами, а слова читает один покупатель.
+import { useState } from 'react'
+import { Sheet } from '../ui/Sheet'
+import { Button } from '../ui/Button'
+import { RatingPicker } from './RatingPicker'
+import { MAX_REVIEW_TEXT_LENGTH } from '../config/runtime'
+import styles from './ReviewSheet.module.css'
+
+export interface ReviewSheetProps {
+  title: string
+  initial: { rating: number | null; text: string }
+  busy: boolean
+  failure: string | null
+  /** Окно правки — сутки. Закрытое окно гасит кнопку здесь, а не приезжает отказом. */
+  editable: boolean
+  onClose: () => void
+  onSend: (rating: number, text: string) => void
+}
+
+export function ReviewSheet(props: ReviewSheetProps) {
+  const { title, initial, busy, failure, editable, onClose, onSend } = props
+  const [rating, setRating] = useState<number | null>(initial.rating)
+  const [text, setText] = useState(initial.text)
+  const locked = busy || !editable
+
+  return (
+    <Sheet title={title} onClose={onClose} testId="review-sheet">
+      <RatingPicker rating={rating} disabled={locked} onPick={setRating} />
+      <textarea
+        className={styles.reviewText}
+        value={text}
+        maxLength={MAX_REVIEW_TEXT_LENGTH}
+        disabled={locked}
+        onChange={(event) => setText(event.target.value)}
+        placeholder="Что было с этой сделкой. Текст увидят все, кто откроет профиль продавца."
+      />
+      {failure ? <p className={styles.reviewFailure}>{failure}</p> : null}
+      {editable ? null : (
+        <p className={styles.reviewFailure}>Сутки на правку прошли — отзыв больше не меняется.</p>
+      )}
+      <Button
+        block
+        disabled={locked || rating === null}
+        onClick={() => rating !== null && onSend(rating, text)}
+      >
+        {initial.rating === null ? 'Оставить отзыв' : 'Сохранить'}
+      </Button>
+    </Sheet>
+  )
+}

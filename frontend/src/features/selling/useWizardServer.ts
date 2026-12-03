@@ -4,14 +4,17 @@
 // разговор с сервером: когда завести черновик, когда дослать правку, что делать с исходом
 // распознавания и чем кончается отправка. Вместе они не помещались ни в голове, ни в
 // двухсотстрочный предел.
-import { useCallback, useEffect, useState } from 'react'
-import { submitDraft } from './api/draftApi'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { changeStatus } from '../../shared/api/backend/saleCarApi'
 import type { Draft } from './logic/draft'
 import { stageFor } from './logic/recognition'
+import { submitFailureText } from './logic/submitFailure'
+import type { ListingKind } from '../../shared/api/backend/saleCarContract'
 import { useDraftSync } from './useDraftSync'
 import { useGallery, type Gallery } from './useGallery'
+import { useLatest } from './useLatest'
 import { useStsRecognition } from './useStsRecognition'
-import type { DocumentStage, StepId } from './logic/wizardSteps'
+import { resumeStep, type DocumentStage, type StepId } from '../../shared/domain/wizardSteps'
 
 interface WizardHandle {
   draft: Draft
@@ -29,59 +32,101 @@ export interface WizardServer {
    *  сохранять чаще значит слать запрос на каждое нажатие клавиши. */
   saveAnd: (next: () => void) => void
   pickDocument: (file: File) => void
+  /** Проверить VIN, вписанный руками, когда снимок прочитан, а VIN в нём — нет. */
+  checkVin: (vin: string) => void
   submitForReview: () => Promise<void>
   submitError: string | null
 }
 
-export function useWizardServer(wizard: WizardHandle, existingId?: string): WizardServer {
-  const sync = useDraftSync(true, existingId)
+export function useWizardServer(
+  wizard: WizardHandle,
+  existingId?: string,
+  kind?: ListingKind,
+): WizardServer {
+  const sync = useDraftSync(true, existingId, kind)
   const gallery = useGallery(sync.saleCarId)
   // Поток слушается только пока идёт распознавание: держать соединение открытым на
   // остальных шагах незачем, а сервер шлёт по нему пульс каждые тридцать секунд.
   const recognition = useStsRecognition(sync.saleCarId, wizard.stage === 'recognizing')
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const wizardRef = useLatest(wizard)
+  const syncRef = useLatest(sync)
+  const galleryRef = useLatest(gallery)
+  const recognitionRef = useLatest(recognition)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   // Открытый по ссылке черновик подтягивается целиком: поля, их происхождение и снимки.
   // Без этого «Продолжить» открывало бы пустой мастер поверх уже начатого объявления.
+  // Загрузка делается один раз на открытие: дальше состоянием владеет мастер.
   useEffect(() => {
     if (!existingId) return
-    void sync.reload().then((loaded) => {
-      if (loaded) wizard.applyDraft(loaded)
+    let cancelled = false
+    void syncRef.current.reload().then((loaded) => {
+      if (cancelled || !loaded) return
+      wizardRef.current.applyDraft(loaded)
+      wizardRef.current.goStep(resumeStep(loaded))
     })
-    void gallery.refresh()
-    // Загрузка делается один раз на открытие: дальше состоянием владеет мастер.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [existingId])
+    return () => {
+      cancelled = true
+    }
+  }, [existingId, syncRef, wizardRef])
+
+  // Галерея — отдельно и после того, как id черновика дошёл до неё: в первом заходе он ещё
+  // не выставлен, запрос молча не уходил, и «Отправка» показывала «0 из 15» при шести фото.
+  useEffect(() => {
+    if (existingId && sync.saleCarId) void galleryRef.current.refresh()
+  }, [existingId, sync.saleCarId, galleryRef])
 
   useEffect(() => {
-    if (!recognition.outcome) return
-    if (recognition.outcome === 'done') {
-      // Распознанное перечитывается из объявления целиком: там же лежит и происхождение
-      // каждого поля, а без него подставленные значения неотличимы от введённых.
-      void sync.reload().then((loaded) => {
-        if (loaded) wizard.applyDraft(loaded)
-        wizard.goStage(stageFor('done'))
-        wizard.goStep('specs')
-      })
+    const outcome = recognition.outcome
+    if (!outcome) return
+    if (outcome !== 'done') {
+      wizardRef.current.goStage(stageFor(outcome))
       return
     }
-    wizard.goStage(stageFor(recognition.outcome))
-    // Хук возвращает шаги мастера, и они не меняются между рендерами.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recognition.outcome])
+    // Распознанное перечитывается из объявления целиком: там же лежит и происхождение
+    // каждого поля, а без него подставленные значения неотличимы от введённых.
+    let cancelled = false
+    void syncRef.current.reload().then((loaded) => {
+      if (cancelled) return
+      if (loaded) wizardRef.current.applyDraft(loaded)
+      wizardRef.current.goStage(stageFor('done'))
+      wizardRef.current.goStep('specs')
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [recognition.outcome, syncRef, wizardRef])
 
-  const pickDocument = useCallback(
-    (file: File) => {
-      wizard.goStage('recognizing')
-      recognition.reset()
-      void sync.attachDocument(file).then((accepted) => {
-        // Снимок не приняли — черновика на сервере нет или сеть отказала. Возвращаем на
-        // выбор файла: «распознаём» без загрузки крутилось бы вечно.
-        if (!accepted) wizard.goStage('await')
+  // Запрос не приняли — черновика на сервере нет или сеть отказала. Мастер возвращается
+  // на тот экран, с которого распознавание запускали: «распознаём» без запроса крутилось
+  // бы вечно.
+  const startRecognition = useCallback(
+    (send: () => Promise<boolean>, fallback: DocumentStage) => {
+      wizardRef.current.goStage('recognizing')
+      recognitionRef.current.reset()
+      void send().then((accepted) => {
+        if (!accepted && mounted.current) wizardRef.current.goStage(fallback)
       })
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [recognition, sync],
+    [wizardRef, recognitionRef],
+  )
+
+  const pickDocument = useCallback(
+    (file: File) => startRecognition(() => sync.attachDocument(file), 'await'),
+    [startRecognition, sync],
+  )
+
+  const checkVin = useCallback(
+    (vin: string) => startRecognition(() => sync.decodeByVin(vin), 'novin'),
+    [startRecognition, sync],
   )
 
   // Отказ сервера показывается текстом и НЕ переводит мастер на экран «отправлено»: чего
@@ -89,17 +134,21 @@ export function useWizardServer(wizard: WizardHandle, existingId?: string): Wiza
   const submitForReview = async () => {
     setSubmitError(null)
     await sync.save(wizard.draft)
+    if (!mounted.current) return
     if (!sync.saleCarId) {
       setSubmitError('Черновик не сохранён на сервере. Проверьте связь и попробуйте ещё раз.')
       return
     }
     try {
-      await submitDraft(sync.saleCarId)
+      await changeStatus(sync.saleCarId, 'submit')
     } catch (failure) {
-      setSubmitError(failure instanceof Error ? failure.message : 'Не удалось отправить.')
+      if (!mounted.current) return
+      // Отказ «не хватает полей» называет их поимённо: общий текст отправил бы продавца
+      // перечитывать шесть шагов подряд.
+      setSubmitError(submitFailureText(failure))
       return
     }
-    wizard.submit()
+    if (mounted.current) wizard.submit()
   }
 
   return {
@@ -110,6 +159,7 @@ export function useWizardServer(wizard: WizardHandle, existingId?: string): Wiza
       next()
     },
     pickDocument,
+    checkVin,
     submitForReview,
     submitError,
   }

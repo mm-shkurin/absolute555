@@ -5,7 +5,9 @@
 import { request } from '../httpClient'
 import { send } from '../send'
 import { BACKEND } from './paths'
+import { roleFrom, updateIdentity } from '../../session/authSession'
 import type {
+  ProfilePatchWire,
   RoleRequestCreate,
   RoleRequestDecision,
   RoleRequestListItemWire,
@@ -27,8 +29,43 @@ export function guestLogin(deviceId: string) {
   })
 }
 
-export function fetchProfile(signal?: AbortSignal) {
-  return send<UserWire>(BACKEND.user.profile, { signal })
+/** Профиль — единственное место, где приезжают своё имя, фотография и текущая роль,
+ *  поэтому сессия обновляется здесь: иначе каждый её читатель обновлял бы её у себя. */
+export async function fetchProfile(signal?: AbortSignal) {
+  const user = await send<UserWire>(BACKEND.user.profile, { signal })
+  updateIdentity(user.name ?? '', user.avatar_url, roleFrom(user.role))
+  return user
+}
+
+/** Своё имя вместо имени провайдера. Пустая строка возвращает провайдерское. */
+export function renameProfile(name: string) {
+  return send<UserWire>(BACKEND.user.profile, {
+    method: 'PATCH',
+    body: { name } satisfies ProfilePatchWire,
+  })
+}
+
+export function uploadAvatar(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return send<UserWire>(BACKEND.user.avatar, { method: 'PUT', body: form })
+}
+
+export function removeAvatar() {
+  return send<UserWire>(BACKEND.user.avatar, { method: 'DELETE' })
+}
+
+/** Выход отзывает оба токена на сервере: тот, что в заголовке, и присланный телом. */
+export function logout(refreshToken: string) {
+  return send<void>(BACKEND.auth.logout, {
+    method: 'POST',
+    body: { refresh_token: refreshToken },
+  })
+}
+
+/** Удаление своей записи. Объявления и отзывы остаются — правило сервера, не клиента. */
+export function deleteAccount() {
+  return send<void>(BACKEND.user.account, { method: 'DELETE' })
 }
 
 export function fetchUsers(signal?: AbortSignal) {

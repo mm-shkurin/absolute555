@@ -5,9 +5,15 @@
 # базе проверял бы не то приложение, которое поедет в прод.
 name: backend
 
+# Токен прогона: только чтение исходников. Дефолт репозитория может быть шире, и тогда
+# любой шаг — включая чужой action — получает право писать в репозиторий, не нуждаясь в
+# нём. Шире выдаётся точечно на job: так это видно в том же файле.
+permissions:
+  contents: read
+
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, 'features/**']
     paths:
       - 'backend/**'
       - 'infra/.env.example'
@@ -57,29 +63,45 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
-      minio:
-        image: minio/minio:edge-cicd
-        env:
-          MINIO_ROOT_USER: minioadmin
-          MINIO_ROOT_PASSWORD: minioadmin
-        ports:
-          - 9000:9000
-        options: >-
-          --health-cmd "curl -f http://localhost:9000/minio/health/live"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # Вся история: покрытие меряется по строкам, добавленным относительно dev, а
+        # поверхностный клон не знает, где эта ветка от dev отошла.
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      # MinIO поднимается шагом, а не service-контейнером. После checkout: у job задан
+      # рабочий каталог backend, и до появления дерева шаг падает на нём, а не на docker. Service-контейнеру нельзя
+      # задать команду, поэтому раньше брался особый образ minio, который стартует сервер
+      # сам; его удалили с Docker Hub вместе с остальными. Обычный образ требует
+      # `server /data`, а его проверку здоровья делает хост своим curl — не полагаясь на
+      # то, что curl есть внутри образа.
+      - name: MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000             -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin             quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z server /data
+          for attempt in $(seq 1 30); do
+            curl -fsS http://localhost:9000/minio/health/live && exit 0
+            sleep 2
+          done
+          echo "MinIO не поднялся" >&2
+          docker logs minio >&2
+          exit 1
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
+
+      # tesseract — тот же, что в образе. Прогон гоняет тесты на раннере, а не в образе,
+      # и без бинарника pytesseract бросает TesseractNotFoundError; read_gauge это
+      # исключение глотает и честно возвращает «не прочитал» — тест падает на отсутствии
+      # OCR, а не на распознавании.
+      - name: OCR
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-rus
 
       - name: Зависимости
         run: pip install -r requirements-dev.txt
@@ -138,22 +160,47 @@ jobs:
       - name: Справочник
         run: python -m app.data.seed_catalog
 
-      - name: Тесты
-        run: python -m pytest
+      - name: Тесты и покрытие
+        run: >-
+          python -m pytest
+          --cov=app
+          --cov-report=term-missing:skip-covered
+          --cov-report=xml:coverage.xml
+          --cov-report=html:htmlcov
+
+      # Отчёт артефактом, а не только строкой в логе: строка отвечает «сколько», а
+      # разбирается вопрос «где» — по файлу и номеру.
+      # Порог на изменённые строки, а не на репозиторий целиком. Абсолютный порог на
+      # базе с двадцатью процентами выключат первым же коммитом; этот требует только
+      # того, чтобы новый код приходил с тестами, и потому исполним с первого дня.
+      - name: Покрытие изменений
+        if: github.ref_name != 'main'
+        run: |
+          git fetch --no-tags --depth=1 origin dev || true
+          diff-cover coverage.xml --compare-branch=origin/dev --fail-under=60             --markdown-report "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: |
+            backend/coverage.xml
+            backend/htmlcov
+          retention-days: 7
 
   image:
     name: сборка образа
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       # Образ тяжёлый (opencv тянет системные библиотеки), поэтому кэш слоёв в GitHub
       # Actions обязателен: без него сборка занимает больше, чем весь остальной прогон.
       - name: Сборка backend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: infra/docker/backend.Dockerfile

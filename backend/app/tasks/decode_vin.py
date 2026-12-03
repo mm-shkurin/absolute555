@@ -1,11 +1,8 @@
 from loguru import logger
-from sqlalchemy import select
 
-from app.db.database import get_db_session
 from app.ml.decode_vin import decode_vin
-from app.features.listing.models.sale_car import SaleCars
-from app.features.catalog.services.catalog_resolver import CatalogResolver
 from app.shared.storage.s3_service import s3_service
+from app.tasks.decode_persist import persist_decoded
 from app.tasks.status_updater import TaskStatus, update_task_status
 
 
@@ -20,34 +17,53 @@ def failed_at(error: str | None) -> str:
     return TaskStatus.OcrFailed if error in UNREADABLE else TaskStatus.DecodeFailed
 
 
-def _apply_decoded(sale_car: SaleCars, result: dict) -> None:
-    """Copy the decoded СТС fields onto the listing.
+async def _report(sale_car_id: str, *statuses: str) -> None:
+    for status in statuses:
+        await update_task_status(sale_car_id, status, entity_type="sale_car")
 
-    Make and model are not written here — they are names, and the listing stores
-    catalogue keys. `CatalogResolver` owns that step because resolving may also queue a
-    spelling for a moderator, which is a write this function has no business making.
 
-    Only truthy values are copied: GigaChat is asked never to leave a field empty and
-    to guess instead, but it still returns "" often enough that overwriting a value the
-    seller already corrected by hand would be a real regression.
-    """
-    if result.get("vin"):
-        sale_car.vin = result["vin"]
+async def _read_scan(sale_car_id: str, sts_key: str) -> dict:
+    file_bytes = await s3_service.get_document(sts_key)
+    await _report(sale_car_id, TaskStatus.OcrStarted)
+    try:
+        return await decode_vin(file_bytes=file_bytes, car_id=sale_car_id)
+    except Exception:
+        logger.exception("decode_vin failed for sale_car_id={}", sale_car_id)
+        await _report(sale_car_id, TaskStatus.OcrFailed)
+        raise
 
-    # year and engine_power come back as numbers most of the time and as strings the
-    # rest, depending on whether the model obeyed the prompt. int() on a stray "2018 г."
-    # would kill the task after the expensive part already succeeded.
-    for field in ("year", "engine_power"):
-        raw = result.get(field)
-        if raw in (None, ""):
-            continue
-        try:
-            setattr(sale_car, field, int(raw))
-        except (TypeError, ValueError):
-            logger.warning(f"decode_vin returned a non-numeric {field}: {raw!r}")
 
-    if result.get("transmission"):
-        sale_car.transmission = result["transmission"]
+async def _persist(sale_car_id: str, result: dict) -> bool:
+    await _report(sale_car_id, TaskStatus.DecodeStarted, TaskStatus.DecodeProcessing)
+    # DecodeSuccess is reported once the write to the listing commits, not before it:
+    # earlier would let a task report success over a listing that never changed.
+    try:
+        return await persist_decoded(sale_car_id, result)
+    except Exception:
+        await _report(sale_car_id, TaskStatus.DecodeFailed)
+        raise
+
+
+async def _run_stages(sale_car_id: str, sts_key: str) -> tuple[str | None, dict]:
+    """Walk the scan through reading and writing. Returns the stage it stopped at, if any."""
+    await _report(sale_car_id, TaskStatus.STARTED)
+    result = await _read_scan(sale_car_id, sts_key)
+    if result.get("error"):
+        stopped_at = failed_at(result.get("error"))
+        logger.error(
+            "decode_vin failed for sale_car_id={} at {}: {} {}", sale_car_id, stopped_at, result.get('error'), result.get('message', '')
+        )
+        return stopped_at, result
+    await _report(sale_car_id, TaskStatus.OcrSuccess)
+    if not await _persist(sale_car_id, result):
+        return TaskStatus.DecodeFailed, result
+    await _report(sale_car_id, TaskStatus.DecodeSuccess, TaskStatus.SUCCESS)
+    return None, result
+
+
+async def _fail(sale_car_id: str, stopped_at: str, result: dict) -> dict:
+    await _report(sale_car_id, stopped_at, TaskStatus.FAILURE)
+    return {"sale_car_id": sale_car_id, "result": result, "error": True}
 
 
 async def decode_vin_from_sts(ctx: dict, sale_car_id: str, sts_key: str):
@@ -58,66 +74,12 @@ async def decode_vin_from_sts(ctx: dict, sale_car_id: str, sts_key: str):
     the broker, and the bytes are already in object storage anyway.
     """
     try:
-        await update_task_status(sale_car_id, TaskStatus.STARTED, entity_type="sale_car")
-
-        file_bytes = await s3_service.get_document(sts_key)
-
-        await update_task_status(sale_car_id, TaskStatus.OcrStarted, entity_type="sale_car")
-
-        try:
-            result = await decode_vin(file_bytes=file_bytes, car_id=sale_car_id)
-
-            if result.get("error"):
-                stopped_at = failed_at(result.get("error"))
-                logger.error(
-                    f"decode_vin failed for sale_car_id={sale_car_id} at {stopped_at}: "
-                    f"{result.get('error')} {result.get('message', '')}"
-                )
-                await update_task_status(sale_car_id, stopped_at, entity_type="sale_car")
-                await update_task_status(sale_car_id, TaskStatus.FAILURE, entity_type="sale_car")
-                return {"sale_car_id": sale_car_id, "result": result, "error": True}
-
-            await update_task_status(sale_car_id, TaskStatus.OcrSuccess, entity_type="sale_car")
-        except Exception as e:
-            logger.exception(f"Exception in decode_vin for sale_car_id={sale_car_id}: {e}")
-            await update_task_status(sale_car_id, TaskStatus.OcrFailed, entity_type="sale_car")
-            raise
-
-        await update_task_status(sale_car_id, TaskStatus.DecodeStarted, entity_type="sale_car")
-        await update_task_status(sale_car_id, TaskStatus.DecodeProcessing, entity_type="sale_car")
-
-        # The decode step used to be "write the result to ChromaDB", which is why it had
-        # its own success/failure statuses. Persisting is now one write to the listing
-        # row, so DecodeSuccess is reported once that write commits — not before it,
-        # which would let a task report success over a listing that never changed.
-        try:
-            async with get_db_session() as db:
-                res = await db.execute(select(SaleCars).where(SaleCars.sale_car_id == sale_car_id))
-                sale_car = res.scalar_one_or_none()
-                if sale_car is None:
-                    logger.warning(f"decode_vin finished for a listing that no longer exists: {sale_car_id}")
-                    await update_task_status(sale_car_id, TaskStatus.DecodeFailed, entity_type="sale_car")
-                    await update_task_status(sale_car_id, TaskStatus.FAILURE, entity_type="sale_car")
-                    return {"sale_car_id": sale_car_id, "result": result, "error": True}
-
-                _apply_decoded(sale_car, result)
-                await CatalogResolver(db).resolve_into(
-                    sale_car, result.get("mark"), result.get("model")
-                )
-                await db.commit()
-
-            await update_task_status(sale_car_id, TaskStatus.DecodeSuccess, entity_type="sale_car")
-        except Exception:
-            await update_task_status(sale_car_id, TaskStatus.DecodeFailed, entity_type="sale_car")
-            raise
-
-        await update_task_status(sale_car_id, TaskStatus.SUCCESS, entity_type="sale_car")
-
-        return {"sale_car_id": sale_car_id, "result": result}
-
-    except Exception as e:
-        logger.exception(f"decode_vin_from_sts failed for sale_car_id={sale_car_id}: {e}")
-
-        await update_task_status(sale_car_id, TaskStatus.FAILURE, entity_type="sale_car")
-
+        stopped_at, result = await _run_stages(sale_car_id, sts_key)
+    except Exception:
+        logger.exception("decode_vin_from_sts failed for sale_car_id={}", sale_car_id)
+        await _report(sale_car_id, TaskStatus.FAILURE)
         raise
+    # Outside the try: a failure already being recorded must not be recorded twice.
+    if stopped_at is not None:
+        return await _fail(sale_car_id, stopped_at, result)
+    return {"sale_car_id": sale_car_id, "result": result}

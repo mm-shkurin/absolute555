@@ -4,11 +4,10 @@
 // Переписки среди действий нет намеренно: диалог заводит сервер при первом предложении
 // цены, отдельной ручки «начать переписку» не существует.
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createOffer } from '../../shared/api/backend/offerApi'
-import { changeStatus, revealPhone } from '../../shared/api/backend/saleCarApi'
+import { useBuyerMutations } from './useBuyerMutations'
+import { useOwnerMutations, type ListingSettings, type OwnerAction } from './useOwnerMutations'
 
-export type OwnerAction = 'withdraw' | 'sold' | 'republish'
+export type { ListingSettings, OwnerAction }
 
 export interface ListingActions {
   phone: string | null
@@ -21,39 +20,18 @@ export interface ListingActions {
   sendOffer: (price: number) => void
   showPhone: () => void
   owner: (action: OwnerAction) => void
+  setting: (patch: ListingSettings) => void
 }
 
 export function useListingActions(listingId: string): ListingActions {
-  const client = useQueryClient()
   const [offering, setOffering] = useState(false)
-
-  const offer = useMutation({
-    mutationFn: (price: number) => createOffer({ sale_car_id: listingId, price }),
-    // Предложение заводит диалог и меняет счётчик на карточке — перечитывают оба списка.
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['listing', listingId] })
-      void client.invalidateQueries({ queryKey: ['offers'] })
-      void client.invalidateQueries({ queryKey: ['chat-dialogs'] })
-    },
-  })
-
-  const phone = useMutation({ mutationFn: () => revealPhone(listingId) })
-
-  const owner = useMutation({
-    // Какой переход разрешён в текущем статусе, решает сервер: таблица переходов живёт
-    // там, и повторять её здесь значит разойтись с ней на первом же правиле.
-    mutationFn: (action: OwnerAction) => changeStatus(listingId, action),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['listing', listingId] })
-      void client.invalidateQueries({ queryKey: ['my-listings'] })
-    },
-  })
-
-  const failure = (offer.error ?? phone.error ?? owner.error) as Error | null
+  const { offer, phone } = useBuyerMutations(listingId)
+  const { owner, setting } = useOwnerMutations(listingId)
+  const failure = offer.error ?? phone.error ?? owner.error ?? setting.error
   return {
     phone: phone.data?.phone_number ?? null,
     offering,
-    busy: offer.isPending || phone.isPending || owner.isPending,
+    busy: offer.isPending || phone.isPending || owner.isPending || setting.isPending,
     failure: failure?.message ?? null,
     offerSent: offer.isSuccess,
     openOffer: () => {
@@ -64,5 +42,6 @@ export function useListingActions(listingId: string): ListingActions {
     sendOffer: (price) => offer.mutate(price),
     showPhone: () => phone.mutate(),
     owner: (action) => owner.mutate(action),
+    setting: (patch) => setting.mutate(patch),
   }
 }

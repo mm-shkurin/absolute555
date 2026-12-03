@@ -19,18 +19,30 @@ const wire: ListingDetailWire = {
   photos_total: 12,
   status: 'published',
   sold_at: null,
+  is_import: false,
+  import_country: null,
+  delivery_days: null,
+  turnkey_price: null,
   thickness_map_complete: true,
   has_thickness_map: true,
   phone_available: true,
   chat_allowed: true,
+  offers_visible: false,
   owned_by_me: false,
+  moderation: null,
   published_at: new Date(2026, 7, 22).toISOString(),
   views_count: 1284,
   opens_count: 96,
   offers_count: 4,
   measured_panels: 11,
   total_panels: 13,
-  seller: { id: 'u1', name: 'Михаил', rating: 4.8, deals_count: 12 },
+  seller: {
+    id: 'u1',
+    name: 'Михаил',
+    avatar_url: 'https://s3/mihail.jpg',
+    rating: 4.8,
+    deals_count: 12,
+  },
   offers: null,
 }
 
@@ -88,5 +100,59 @@ describe('карточка объявления', () => {
     expect(rows[1].when).toBe('вчера, 19:02')
     expect(rows[2].when).toBe('20 августа, 09:41')
     expect(rows[0].amount).toBe('3\u202F850\u202F000 ₽')
+  })
+
+  it('привоз дописывает к характеристикам страну, срок и цену под ключ', () => {
+    const view = toListingDetailView({
+      ...wire,
+      is_import: true,
+      import_country: 'Япония',
+      delivery_days: 60,
+      turnkey_price: 6690000,
+    })
+    expect(view.specs.map((row) => row.label)).toContain('Откуда везут')
+    expect(view.specs.find((row) => row.label === 'Срок доставки')?.value).toBe('60 дней')
+    expect(view.specs.find((row) => row.label === 'Цена под ключ')?.value).toContain('690')
+  })
+
+  it('машина в наличии строк привоза не получает', () => {
+    const view = toListingDetailView(wire)
+    expect(view.specs.map((row) => row.label)).not.toContain('Откуда везут')
+  })
+})
+
+describe('решение модератора (история 22)', () => {
+  it('показывает владельцу, когда решили', () => {
+    const view = toListingDetailView({
+      ...wire,
+      moderation: { decided_at: new Date(2026, 8, 3, 12).toISOString(), decided_by: null },
+    })
+
+    expect(view.decidedOn).toBe('3 сентября')
+    // Имя сервер владельцу не отдаёт — и экран не достраивает его по роли.
+    expect(view.decidedBy).toBeNull()
+  })
+
+  it('называет модератору того, кто решил', () => {
+    const view = toListingDetailView({
+      ...wire,
+      moderation: {
+        decided_at: new Date(2026, 8, 3, 12).toISOString(),
+        decided_by: { user_id: 'm1', name: 'Иван Петров' },
+      },
+    })
+
+    expect(view.decidedBy).toBe('Иван Петров')
+  })
+
+  it('молчит про объявление, по которому решения не было', () => {
+    const view = toListingDetailView({ ...wire, moderation: null })
+
+    expect(view.decidedOn).toBeNull()
+    expect(view.decidedBy).toBeNull()
+  })
+
+  it('лицо продавца доходит до блока продавца', () => {
+    expect(toListingDetailView(wire).sellerAvatar).toBe('https://s3/mihail.jpg')
   })
 })

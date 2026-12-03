@@ -1,6 +1,7 @@
-from typing import Optional, ClassVar
+from typing import Optional
 from pydantic import Field, HttpUrl
 from pydantic_settings import BaseSettings
+from app.core.provider_endpoints import endpoint
 from enum import Enum
 
 class BaseConfig(BaseSettings):
@@ -8,11 +9,11 @@ class BaseConfig(BaseSettings):
         "env_file": ".env",
         "env_file_encoding": "utf-8",
         "extra": "ignore",
-        "populate_by_name":True 
+        "populate_by_name":True
     }
 
 class LogLevel(str, Enum):
-    DEBUG = "debug"  
+    DEBUG = "debug"
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -28,15 +29,15 @@ class AppSettings(BaseSettings):
         ...,
         min_length=1,
         max_length=100,
-        alias="APP_NAME" 
+        alias="APP_NAME"
     )
     app_port: int = Field(
         ...,
         ge=1,
         le=65535,
-        alias="APP_PORT" 
+        alias="APP_PORT"
     )
-    
+
     app_host: str = Field(default="0.0.0.0")
     app_reload: bool = Field(default=False)
     app_log_level: LogLevel = Field(default=LogLevel.INFO)
@@ -44,7 +45,6 @@ class AppSettings(BaseSettings):
     log_file: str = Field(default="logs/app.log")
     log_rotation: str = Field(default="1 day")
     log_compression: CompressionType = Field(default=CompressionType.GZIP)
-    
     model_config = BaseConfig.model_config
 class DatabaseSettings(BaseSettings):
     postgres_network_name: str = Field(..., alias="POSTGRES_NETWORK_NAME")
@@ -58,12 +58,12 @@ class DatabaseSettings(BaseSettings):
     @property
     def database_url(self) -> str:
         return f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-    
+
     model_config = BaseConfig.model_config
-    
+
 class DocsSettings(BaseSettings):
     docs_api_key: str = Field(..., alias="DOCS_API_KEY")
-    
+    docs_session_ttl_seconds: int = Field(default=3600, ge=60, alias="DOCS_SESSION_TTL_SECONDS")
     model_config = BaseConfig.model_config
 class JWTSettings(BaseSettings):
     secret_key: str = Field(..., min_length=32, alias="SECRET_KEY")
@@ -71,14 +71,19 @@ class JWTSettings(BaseSettings):
     algorithm: str = Field(default="HS256", alias="ALGORITHM")
     access_token_expire_minutes: int = Field(..., alias="ACCESS_TOKEN_EXPIRE_MINUTES")
     refresh_token_expire_minutes: int = Field(..., alias="REFRESH_TOKEN_EXPIRE_MINUTES")
-    
+
     model_config = BaseConfig.model_config
 
 class YandexSettings(BaseSettings):
     yandex_clientid: str = Field(..., min_length=32, alias="YANDEX_CLIENTID")
     yandex_client_secret: str = Field(..., min_length=32, alias="YANDEX_CLIENT_SECRET")
-    yandex_redirect_uri: HttpUrl = Field(..., alias="YANDEX_REDIRECT_URI")
-    yandex_redirect_uri_web: HttpUrl = Field(..., alias="YANDEX_REDIRECT_URI_WEB")
+    yandex_redirect_uri: HttpUrl = Field(
+        "http://localhost/api/v1/auth/oauth/yandex/callback", validate_default=True, alias="YANDEX_REDIRECT_URI")
+    yandex_redirect_uri_web: HttpUrl = Field(
+        "http://localhost/auth/callback", validate_default=True, alias="YANDEX_REDIRECT_URI_WEB")
+    yandex_authorize_url: HttpUrl = Field(default_factory=endpoint("yandex_authorize"), validate_default=True, alias="YANDEX_AUTHORIZE_URL")
+    yandex_token_url: HttpUrl = Field(default_factory=endpoint("yandex_token"), validate_default=True, alias="YANDEX_TOKEN_URL")
+    yandex_info_url: HttpUrl = Field(default_factory=endpoint("yandex_info"), validate_default=True, alias="YANDEX_INFO_URL")
     model_config = BaseConfig.model_config
 
 class OAuthSettings(BaseSettings):
@@ -91,7 +96,7 @@ class OAuthSettings(BaseSettings):
 
     oauth_provider: str = Field(default="yandex", alias="OAUTH_PROVIDER")
     oauth_frontend_callback_url: str = Field(
-        default="http://localhost:3000/auth/callback", alias="OAUTH_FRONTEND_CALLBACK_URL"
+        default="http://localhost/auth/callback", alias="OAUTH_FRONTEND_CALLBACK_URL"
     )
     # Minutes, not hours: a state is alive only while a person is on the provider's
     # consent screen, and a handoff code only while the browser is being redirected back.
@@ -99,11 +104,6 @@ class OAuthSettings(BaseSettings):
     oauth_handoff_ttl_seconds: int = Field(default=120, alias="OAUTH_HANDOFF_TTL_SECONDS")
 
     model_config = BaseConfig.model_config
-
-
-# VKSettings lived here. VK OAuth left the repository with its router: the flow needs a
-# VK business account this project does not have, so the settings only demanded secrets
-# for a provider nothing could call.
 class OfferSettings(BaseSettings):
     """How long a price offer stands.
 
@@ -117,8 +117,8 @@ class OfferSettings(BaseSettings):
 
 
 class FrontendSettings(BaseSettings):
-    frontend_url: HttpUrl = Field(..., alias="FRONTEND_URL")
-    
+    frontend_url: HttpUrl = Field("http://localhost:3000", validate_default=True, alias="FRONTEND_URL")
+
     model_config = BaseConfig.model_config
 class CookieSettings(BaseSettings):
     access_cookie_name: str = Field(default="access_token", alias="ACCESS_COOKIE_NAME")
@@ -126,63 +126,37 @@ class CookieSettings(BaseSettings):
     cookie_domain: str = Field(..., alias="COOKIE_DOMAIN")
     cookie_path: str = Field(default="/", alias="COOKIE_PATH")
     cookie_secure: bool = Field(default=True, alias="COOKIE_SECURE")
-    cookie_samesite: str = Field(default="none", alias="COOKIE_SAMESITE") 
-    
+    cookie_samesite: str = Field(default="none", alias="COOKIE_SAMESITE")
+
     model_config = BaseConfig.model_config
 class CORSSettings(BaseSettings):
-    cors_origins: str = Field(..., alias="CORS_ORIGINS") 
-    
+    cors_origins: str = Field("http://localhost:3000", alias="CORS_ORIGINS")
+
     model_config = BaseConfig.model_config
-class RedisSettings(BaseSettings):
-    redis_network_name: str = Field(..., alias="REDIS_NETWORK_NAME")
-    redis_port: int = Field(..., ge=1, le=65535, alias="REDIS_PORT")
-    redis_password: Optional[str] = Field(default=None, alias="REDIS_PASSWORD")
-    redis_user: Optional[str] = Field(default=None, alias="REDIS_USER")
-    redis_user_password: Optional[str] = Field(default=None, alias="REDIS_USER_PASSWORD")
-    redis_ttl: int = Field(alias="REDIS_TTL")
+class AdminSettings(BaseSettings):
+    admin_max_page_size: int = Field(100, gt=0, alias="ADMIN_MAX_PAGE_SIZE")
+
     model_config = BaseConfig.model_config
 
-class MinioSettings(BaseSettings):
-    minio_root_user: str = Field(..., min_length=1, alias="MINIO_ROOT_USER")
-    minio_root_password: str = Field(..., min_length=1, alias="MINIO_ROOT_PASSWORD")
-    minio_default_buckets: str = Field(..., min_length=1, alias="MINIO_DEFAULT_BUCKETS")
-    minio_network_name: str = Field(..., alias="MINIO_NETWORK_NAME")
-    minio_port: int = Field(..., ge=1, le=65535, alias="MINIO_PORT")
-    minio_endpoint_url: str = Field(..., alias="MINIO_ENDPOINT_URL")
-    minio_bucket_name: str = Field(..., min_length=1, alias="MINIO_BUCKET_NAME")
-
-    # Two stores, not one bucket with a policy per prefix. A typo in a prefix exposes a
-    # registration document silently; the wrong bucket is visible at once.
-    minio_documents_bucket: str = Field("absolute-documents", alias="MINIO_DOCUMENTS_BUCKET")
-
-    # Where a browser reaches the gallery. Hardcoded in s3_service until story 5.
-    public_photo_base_url: str = Field(..., alias="PUBLIC_PHOTO_BASE_URL")
+class PagingSettings(BaseSettings):
+    messages_page_size: int = Field(50, gt=0, alias="MESSAGES_PAGE_SIZE")
+    messages_page_max: int = Field(100, gt=0, alias="MESSAGES_PAGE_MAX")
+    own_requests_limit: int = Field(100, gt=0, alias="OWN_REQUESTS_LIMIT")
 
     model_config = BaseConfig.model_config
 
 
-class PhotoSettings(BaseSettings):
-    max_photos_per_listing: int = Field(15, alias="MAX_PHOTOS_PER_LISTING")
-    max_photo_bytes: int = Field(10 * 1024 * 1024, alias="MAX_PHOTO_BYTES")
-    min_photos_to_submit: int = Field(3, alias="MIN_PHOTOS_TO_SUBMIT")
-    preview_max_edge: int = Field(800, alias="PREVIEW_MAX_EDGE")
-    document_link_ttl_seconds: int = Field(300, alias="DOCUMENT_LINK_TTL_SECONDS")
+class QueueWorkerSettings(BaseSettings):
+    worker_max_jobs: int = Field(2, gt=0, alias="WORKER_MAX_JOBS")
+    worker_job_timeout_seconds: int = Field(300, gt=0, alias="WORKER_JOB_TIMEOUT_SECONDS")
+    worker_max_tries: int = Field(3, gt=0, alias="WORKER_MAX_TRIES")
 
     model_config = BaseConfig.model_config
 
-class OllamaSettings(BaseSettings):
-    ollama_url: HttpUrl = Field(..., alias="OLLAMA_URL")
-    ollama_model_name: str = Field(..., min_length=1, alias="OLLAMA_MODEL_NAME")
-    
-    model_config = BaseConfig.model_config
 
-class GigaChatSettings(BaseSettings):
-    giga_auth_key: str = Field(..., min_length=1, alias="GIGA_AUTH_KEY")
-    giga_client_id: str = Field(..., min_length=1, alias="GIGA_CLIENT_ID")
-    giga_scope: str = Field(default="GIGACHAT_API_PERS", alias="GIGA_SCOPE")
-    giga_oauth_url: HttpUrl = Field(..., alias="GIGA_OAUTH_URL")
-    giga_api_url: HttpUrl = Field(..., alias="GIGA_API_URL")
-    
+class OutboundHttpSettings(BaseSettings):
+    outbound_http_timeout_seconds: float = Field(10.0, gt=0, alias="OUTBOUND_HTTP_TIMEOUT_SECONDS")
+
     model_config = BaseConfig.model_config
 
 class WebhookSettings(BaseSettings):

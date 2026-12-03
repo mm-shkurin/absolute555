@@ -8,6 +8,7 @@ the card.
 import uuid
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from tests.conftest import run_sql
 from tests.seller_rating_fixtures import (  # noqa: F401 -- fixtures used by name
@@ -42,7 +43,8 @@ def test_should_refuse_a_review_from_a_guest(client, signed_in, parties, closed_
 
     refused = rate(client, guest, offer_id)
 
-    assert refused.status_code in (403, 404), refused.text
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["code"] == "GUEST_FORBIDDEN"
 
 
 def test_should_refuse_the_writing_routes_without_credentials(client, review):
@@ -85,7 +87,7 @@ def test_should_ignore_a_seller_named_in_the_body(client, parties, closed_deal, 
 def test_should_keep_one_review_per_offer_in_storage(client, review):
     _, buyer, written = review
 
-    with pytest.raises(Exception):
+    with pytest.raises(IntegrityError):
         run_sql(
             "INSERT INTO reviews (review_id, offer_id, seller_id, author_id, rating)"
             " VALUES (:review_id, :offer_id, :seller_id, :author_id, 1)",

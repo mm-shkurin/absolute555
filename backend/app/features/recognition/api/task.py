@@ -1,22 +1,14 @@
-"""The live stream of a listing's background reading.
-
-Two debug endpoints stood beside this one: POST /task/test-update, which wrote any task
-status onto any listing with no authentication at all, and GET /task/test-page, an HTML
-harness for it. Story 6 removed both -- the first was a write to a stranger's listing
-wearing the word "test".
-"""
+"""The live stream of a listing's background reading."""
 
 from fastapi import APIRouter, Depends
+from app.features.listing.services.listing_lifecycle_service import ListingLifecycleService
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.database import get_db
-from app.features.listing.services.listing_errors import ListingError
-from app.features.listing.services.listing_lifecycle import ListingLifecycleService
-from app.sse.listing_stream import listing_events
-from app.utils.security import get_current_user
-
-from app.features.listing.api.listing_http import listing_of, to_http
+from app.features.listing.deps import get_listing_lifecycle_service
+from app.features.listing.services.listing_access import listing_of
+from app.features.listing.services.task_status import held_task_status
+from app.shared.realtime.listing_stream import listing_events
+from app.features.auth.deps import get_current_user
 
 task_router = APIRouter()
 
@@ -24,22 +16,18 @@ task_router = APIRouter()
 @task_router.get("/sse/{sale_car_id}")
 async def sse_endpoint(
     sale_car_id: str,
-    db: AsyncSession = Depends(get_db),
+    listing_lifecycle_service: ListingLifecycleService = Depends(get_listing_lifecycle_service),
     current_user=Depends(get_current_user),
 ):
     """The reading of one listing's document, to the person it belongs to.
 
-    Until story 11 this answered anyone who could spell an identifier: the stream carries
-    what a private document was read as, and a listing identifier is in every URL its
-    owner has ever shared.
+    Ownership is checked, not just authentication: the stream carries what a private
+    document was read as, and a listing identifier is in every URL its owner has shared.
     """
-    try:
-        await listing_of(ListingLifecycleService(db), sale_car_id, current_user)
-    except ListingError as error:
-        raise to_http(error)
+    await listing_of(listing_lifecycle_service, sale_car_id, current_user)
 
     return StreamingResponse(
-        listing_events(sale_car_id),
+        listing_events(sale_car_id, held_task_status),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

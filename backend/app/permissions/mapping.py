@@ -2,9 +2,7 @@ from typing import Set, Dict
 from .roles import UserRole
 from .permissions import Permission
 
-# Service-domain permissions (services, repairs, reviews) went with story 1, and so did
-# the SERVICE_OWNER and OWNER roles. ADMIN is now the top role and holds every
-# permission — OWNER used to be that, one rung above an admin who could not touch it.
+# ADMIN is the top role and holds every permission.
 ROLE_PERMISSIONS: Dict[UserRole, Set[Permission]] = {
     UserRole.GUEST: {
         Permission.VIEW_GUEST_OWN_DATA,
@@ -30,6 +28,10 @@ ROLE_PERMISSIONS: Dict[UserRole, Set[Permission]] = {
 
     UserRole.MANAGER: {
         Permission.VIEW_ANALYTICS,
+        # Люди и блокировка — инструменты того, кто разбирает жалобы. Роли и журнал
+        # остаются у admin: ручка разбора иначе становится дорогой наверх.
+        Permission.VIEW_USERS,
+        Permission.BLOCK_USERS,
         # Заявки разбирает тот же человек, что и очередь объявлений. Какие роли он
         # вправе выдать — правило истории 13, и оно живёт в сервисе, а не здесь.
         Permission.VIEW_ROLE_REQUESTS,

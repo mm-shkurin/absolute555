@@ -7,7 +7,7 @@ listing automatically is a threshold competitors learn to reach.
 
 import uuid
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.features.moderation.models.complaint import Complaint, ComplaintStatus
-from app.features.listing.models.sale_car import SaleCars, SaleCarStatus
+from app.features.listing.models.sale_car import SaleCars
+from app.features.listing.domain.statuses import SaleCarStatus
 from app.features.moderation.services.complaint_errors import (
     AlreadyComplained,
     ComplaintAlreadyHandled,
@@ -53,7 +54,7 @@ class ComplaintService:
             # The database holds the rule, so a second complaint racing the first is
             # refused here rather than counted.
             await self.db.rollback()
-            raise AlreadyComplained()
+            raise AlreadyComplained() from None
 
         await self.db.refresh(complaint)
         return complaint
@@ -73,7 +74,9 @@ class ComplaintService:
         wanted = [row[0] for row in page_of]
         if not wanted:
             return [], total
+        return await self._under_listings(wanted, status), total
 
+    async def _under_listings(self, wanted: list, status: str) -> list:
         found = await self.db.execute(
             select(Complaint)
             .options(
@@ -89,7 +92,7 @@ class ComplaintService:
         by_listing: dict = {listing_id: [] for listing_id in wanted}
         for complaint in found.scalars():
             by_listing[complaint.sale_car_id].append(complaint)
-        return [(listing_id, by_listing[listing_id]) for listing_id in wanted], total
+        return [(listing_id, by_listing[listing_id]) for listing_id in wanted]
 
     async def dismiss(self, complaint_id: str, moderator_id: str) -> Complaint:
         complaint = await self.get(complaint_id)
@@ -122,7 +125,7 @@ class ComplaintService:
         try:
             key = uuid.UUID(complaint_id)
         except ValueError:
-            raise ComplaintNotFound(complaint_id)
+            raise ComplaintNotFound(complaint_id) from None
 
         found = await self.db.execute(
             select(Complaint)
@@ -138,7 +141,7 @@ class ComplaintService:
         try:
             key = uuid.UUID(listing_id)
         except ValueError:
-            raise ListingNotFound(listing_id)
+            raise ListingNotFound(listing_id) from None
 
         found = await self.db.execute(
             select(SaleCars).where(

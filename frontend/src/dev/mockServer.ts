@@ -5,13 +5,18 @@
 // Это НЕ контракт. Формы ответов списаны с типов в `features/*/api/*.ts`; когда появится
 // настоящий бэкенд, расхождение вылезет здесь же — и папку `src/dev/` можно будет удалить
 // целиком, ничего больше не трогая.
+import { peoplePage, personCard, personJournal, roleStats } from './fixtures/admin'
+import { user } from './fixtures/identity'
 import { BRANDS, MODELS } from './fixtures/catalog'
 import { SELLER, SELLER_REVIEWS } from './fixtures/rest'
 import { MY_ROLE_REQUESTS, ROLE_APPLICATIONS } from './fixtures/moderation'
 import { legacyRoute } from './legacyRoutes'
+import { mutate } from './mutationRoutes'
+import { myProfile, supplierList, supplierQueue, publicProfile } from './fixtures/supplier'
+import { myRequests, openRequests, requestResponses } from './fixtures/requests'
+import { thicknessMap } from './fixtures/thickness'
 import * as wire from './fixtures/wire'
 import * as chatWire from './fixtures/wireChat'
-import { mutation } from './fixtures/mutations'
 import { currentSession, endSession, startSession } from '../shared/session/authSession'
 
 const LATENCY_MS = 250
@@ -23,7 +28,24 @@ export function installMockServer(): void {
     const url = new URL(typeof input === 'string' ? input : input.toString(), location.origin)
     if (!url.pathname.startsWith('/api/')) return original(input, init)
 
-    const body = route(url, init?.method ?? 'GET')
+    // Закрытый доступ — настоящий отказ сервера, а не подставленный экран: сценарий
+    // должен пройти тот же путь, что и человек, включая перехват в слое запросов.
+    // Признак живёт в адресной строке приложения, потому что заглушке неоткуда узнать,
+    // кого закрыли.
+    if (location.search.includes('as=blocked')) {
+      await new Promise((resolve) => setTimeout(resolve, LATENCY_MS))
+      return new Response(
+        JSON.stringify({
+          error: true,
+          message: 'объявления с чужими фотографиями',
+          code: 'USER_BLOCKED',
+          details: {},
+        }),
+        { status: 403, headers: { 'content-type': 'application/json' } },
+      )
+    }
+
+    const body = route(url, init?.method ?? 'GET', init?.body)
     // Задержка намеренная: без неё скелетоны и спиннеры не увидеть ни разу, а они —
     // половина перенесённой работы.
     await new Promise((resolve) => setTimeout(resolve, LATENCY_MS))
@@ -34,17 +56,17 @@ export function installMockServer(): void {
   }
 }
 
-function route(url: URL, method: string): unknown {
+function route(url: URL, method: string, payload?: BodyInit | null): unknown {
   const path = url.pathname.replace('/api/v1', '')
   const query = url.searchParams
 
-  if (method !== 'GET') return mutation(path)
+  if (method !== 'GET') return mutate(path, method, payload)
 
   // Настоящие адреса сервера. Экраны, переведённые на них, обслуживаются отсюда;
   // выдуманные пути ниже держатся ради тех экранов, у которых ручек ещё нет.
   if (path === '/sale_car/list') return wire.feedPage(query)
   if (path === '/sale_car/user') return wire.myCars()
-  if (path === '/user/profile') return wire.user()
+  if (path === '/user/profile') return user()
   if (path === '/catalog/brands') return BRANDS
   const modelsOf = match(path, /^\/catalog\/brands\/([^/]+)\/models$/)
   if (modelsOf) return MODELS(modelsOf)
@@ -60,6 +82,23 @@ function route(url: URL, method: string): unknown {
     return status ? ROLE_APPLICATIONS.filter((one) => one.status === status) : ROLE_APPLICATIONS
   }
   if (path === '/role/my-role-requests') return MY_ROLE_REQUESTS
+  if (path === '/role/users') return peoplePage(query)
+  if (path === '/role/stats') return roleStats()
+  const auditOf = match(path, /^\/role\/users\/([^/]+)\/audit$/)
+  if (auditOf) return personJournal(auditOf)
+  const personOf = match(path, /^\/role\/users\/([^/]+)$/)
+  if (personOf) return personCard(personOf)
+  if (path === '/supplier') return supplierList()
+  if (path === '/supplier/me') return myProfile()
+  if (path === '/request') return openRequests()
+  if (path === '/request/my') return myRequests()
+
+  const responsesOf = match(path, /^\/request\/([^/]+)\/responses$/)
+  if (responsesOf) return requestResponses(responsesOf)
+  if (path === '/moderation/suppliers') return supplierQueue()
+
+  const supplierOf = match(path, /^\/supplier\/([^/]+)$/)
+  if (supplierOf) return publicProfile(supplierOf)
 
   const reviewsOf = match(path, /^\/seller\/([^/]+)\/reviews$/)
   if (reviewsOf)
@@ -81,6 +120,9 @@ function route(url: URL, method: string): unknown {
 
   const offersOf = match(path, /^\/offer\/car\/([^/]+)$/)
   if (offersOf) return wire.carOffers(offersOf)
+
+  const thicknessOf = match(path, /^\/sale_car\/([^/]+)\/thickness$/)
+  if (thicknessOf) return thicknessMap(thicknessOf)
 
   const saleCarId = match(path, /^\/sale_car\/([^/]+)$/)
   if (saleCarId) return wire.saleCar(saleCarId)

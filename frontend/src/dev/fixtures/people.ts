@@ -8,6 +8,7 @@ const DAYS = 24 * HOURS
 export const PROFILE: ProfileWire = {
   id: 'u1',
   name: 'Михаил',
+  avatar_url: null,
   rating: 4.8,
   deals_count: 12,
   reviews_count: 9,
@@ -33,6 +34,7 @@ export const PROFILE: ProfileWire = {
 
 const baseListing: MyListingWire = {
   id: 'l1',
+  preview_url: null,
   title: 'Lexus LX 570',
   year: 2012,
   price: 4020000,

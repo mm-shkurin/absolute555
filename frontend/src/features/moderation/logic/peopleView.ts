@@ -1,0 +1,92 @@
+// Провод в то, что читает человек. Единственное место, где учётная запись превращается
+// в строку списка и в карточку.
+import { shortDay } from '../../../shared/format/dates'
+import type {
+  AuditEntryWire,
+  UserCardWire,
+  UserSummaryWire,
+} from '../../../shared/api/backend/adminContract'
+import type { Role } from '../../../shared/session/authSession'
+import { ACTION_NAME, PLATFORM_NAME, ROLE_NAME } from './moderationLabels'
+
+/** Имени может не быть: гостевой вход не несёт профиля, а выдуманное имя хуже пустого —
+ *  модератор по нему ищет человека и находит не того. */
+export function displayName(name: string | null): string {
+  return name?.trim() ? name.trim() : 'Без имени'
+}
+
+export function roleName(role: Role): string {
+  return ROLE_NAME[role] ?? role
+}
+
+export function platformName(platform: string | null): string | null {
+  return platform ? (PLATFORM_NAME[platform] ?? platform) : null
+}
+
+export function actionName(action: string): string {
+  return ACTION_NAME[action] ?? action
+}
+
+export interface PersonRow {
+  id: string
+  name: string
+  role: string
+  platform: string | null
+  blocked: boolean
+  /** Ушёл сам. Не то же, что закрытый доступ: блокировку снимают, уход — нет. */
+  departed: boolean
+  since: string
+}
+
+export function toPersonRow(wire: UserSummaryWire): PersonRow {
+  return {
+    id: wire.id,
+    name: displayName(wire.name),
+    role: roleName(wire.role),
+    platform: platformName(wire.platform),
+    blocked: wire.is_blocked,
+    departed: wire.deleted_at !== null,
+    since: shortDay(wire.created_at),
+  }
+}
+
+export interface PersonCard extends PersonRow {
+  blockedReason: string | null
+  listings: number
+  complaints: number
+}
+
+export function toPersonCard(wire: UserCardWire): PersonCard {
+  return {
+    ...toPersonRow(wire),
+    blockedReason: wire.blocked_reason,
+    listings: wire.listings_total,
+    complaints: wire.complaints_total,
+  }
+}
+
+export interface JournalRow {
+  id: string
+  action: string
+  actor: string
+  reason: string
+  details: string | null
+  at: string
+}
+
+export function toJournalRow(wire: AuditEntryWire): JournalRow {
+  return {
+    id: wire.id,
+    action: actionName(wire.action),
+    actor: displayName(wire.actor_name),
+    reason: wire.reason,
+    details: wire.details,
+    at: shortDay(wire.created_at),
+  }
+}
+
+/** Сколько страниц при этом размере. Ноль записей — одна страница, а не ноль: экран
+ *  всё равно показывает первую, и «страница 1 из 0» читается как поломка. */
+export function pageCount(total: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(total / Math.max(pageSize, 1)))
+}

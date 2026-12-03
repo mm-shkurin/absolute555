@@ -2,6 +2,7 @@ import asyncio
 import io
 import itertools
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import jwt
 import pytest
@@ -10,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.core.config import DatabaseSettings
+from app.core.config import DatabaseSettings, JWTSettings
 from app.main import app
 
 
@@ -42,6 +43,38 @@ def run_sql(statement: str, params: dict) -> None:
             await engine.dispose()
 
     asyncio.run(_run())
+
+
+def user_id_of(headers: dict) -> str:
+    token = headers["Authorization"].removeprefix("Bearer ")
+    return jwt.decode(token, options={"verify_signature": False})["id"]
+
+
+def verify_account(headers: dict) -> dict:
+    run_sql("UPDATE users SET is_guest = false WHERE id = :id", {"id": uuid.UUID(user_id_of(headers))})
+    return headers
+
+
+def sign_token(claims: dict, secret=None, expires_in=timedelta(minutes=5)) -> str:
+    exp = {} if expires_in is None else {"exp": datetime.now(timezone.utc) + expires_in}
+    return jwt.encode({**exp, **claims}, secret or JWTSettings().secret_key, algorithm=JWTSettings().algorithm)
+
+
+@pytest.fixture
+async def app_engine_in_this_loop():
+    """Пул приложения, освобождённый до и после асинхронного теста.
+
+    Асинхронный тест, зовущий код приложения напрямую, открывает соединения общего
+    движка в цикле pytest-asyncio. Цикл закрывается вместе с тестом, соединения остаются
+    в пуле, и следующий запрос через TestClient берёт одно из них: «attached to a
+    different loop» в чужом модуле, а не в том, что его вызвал. Какое соединение выдаст
+    пул — случай, поэтому отказ плавает.
+    """
+    from app.db.database import get_engine
+
+    await get_engine().dispose()
+    yield
+    await get_engine().dispose()
 
 
 @pytest.fixture(scope="session")
@@ -88,7 +121,7 @@ def moderator(client, signed_in):
     """A caller who may approve and reject.
 
     The role is granted straight in the database: this project has no endpoint that
-    promotes a user, and story 13 is where role requests are built. Setup reaches for
+    promotes a user directly. Setup reaches for
     the row; every assertion still goes over HTTP.
     """
     headers = signed_in()
@@ -108,7 +141,7 @@ def seller(signed_in):
 def catalogue(client) -> tuple:
     """A make and a model that exist, as ids.
 
-    Completeness needs both resolved against the catalogue (story 3), so every test that
+    Completeness needs both resolved against the catalogue, so every test that
     reaches moderation needs a real pair rather than an invented uuid.
     """
     brands = client.get("/api/v1/catalog/brands")
@@ -151,3 +184,17 @@ def attach_photo(client):
         return response.json()["photos"]
 
     return _attach
+
+
+@pytest.fixture(autouse=True)
+def offline_gauge_vision(monkeypatch):
+    """Экран толщиномера в тестах читает tesseract, а не GigaChat.
+
+    Тесты не ходят во внешний сервис: синтетический кадр с чистыми цифрами tesseract
+    читает надёжно, а качество распознавания настоящих снимков меряет
+    `scripts/gauge_eval.py`, а не набор тестов.
+    """
+    from app.ml import gauge_reader
+    from app.ml.gauge_ocr import read_gauge
+
+    monkeypatch.setattr(gauge_reader, "read_gauge_vision", read_gauge)

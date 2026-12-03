@@ -15,10 +15,14 @@ export function fromFeedCard(card: FeedCardWire): ListingWire {
     transmission: card.transmission,
     city: null,
     photo_url: card.preview_photo_url,
-    // Замеры — история 14, канал «под заказ» — история 17. До них ни одна карточка в
-    // ленте не может заявить ни карту, ни срок доставки.
-    has_thickness_map: false,
+    // Бейдж обещает полную карту, поэтому и считается по `is_complete`, а не по факту
+    // хотя бы одного замера: частичная карта под это обещание не подходит.
+    has_thickness_map: card.thickness?.is_complete ?? false,
+    thickness_panels: card.thickness?.panels ?? [],
     vin_verified: false,
-    import_delivery_days: null,
+    is_import: card.listing_kind === 'import',
+    import_country: card.import_country,
+    import_delivery_days: card.delivery_days === null ? null : `${card.delivery_days} дней`,
+    turnkey_price: card.turnkey_price,
   }
 }

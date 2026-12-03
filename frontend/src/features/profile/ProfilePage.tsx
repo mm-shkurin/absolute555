@@ -1,64 +1,37 @@
-// Свой профиль. Имя и аватар приходят от провайдера входа — здесь их не редактируют,
-// поэтому экран целиком про навигацию и состояния, а не про форму настроек.
-import { useNavigate } from 'react-router-dom'
+// Свой профиль: кто вошёл, что у него есть и как отсюда выйти. Имя и фотография
+// правятся здесь же (история 21) — раньше их приносил только провайдер входа.
 import { useQuery } from '@tanstack/react-query'
 import { Container } from '../../shared/ui/Container'
 import { SiteHeader } from '../../shared/ui/SiteHeader'
 import { PageHeading, PageSection } from '../../shared/ui/PageHeading'
-import { Panel } from '../../shared/ui/Panel'
-import { PersonHead } from '../../shared/ui/Avatar'
-import { Button } from '../../shared/ui/Button'
 import { FailureNotice, ListSkeleton } from '../../shared/ui/ListStates'
-import { ROUTES } from '../../shared/navigation/routes'
 import { fetchProfile } from './api/profileApi'
 import { toProfileView } from './logic/profileView'
-import { Shortcuts } from './components/Shortcuts'
-import { SupplierApplication } from './components/SupplierApplication'
-import { MyRequests } from './components/MyRequests'
+import { ProfileSections } from './components/ProfileSections'
+import { useProfileIdentity } from './useProfileIdentity'
+import { useMyStorefront } from './useMyStorefront'
 
-export function ProfilePage({ onSignOut }: { onSignOut?: () => void }) {
-  const navigate = useNavigate()
+const SUB = 'Имя и фотографию можно поменять. Пароля здесь нет — вход через провайдера.'
+
+export function ProfilePage() {
   const query = useQuery({ queryKey: ['profile'], queryFn: ({ signal }) => fetchProfile(signal) })
+  const identity = useProfileIdentity()
+  const storefront = useMyStorefront()
   const view = query.data ? toProfileView(query.data) : null
-
+  const failure = !query.isPending && query.error ? query.error : null
   return (
     <>
       <SiteHeader signedIn />
       <main data-testid="profile">
         <Container>
           <PageSection>
-            <PageHeading
-              title="Профиль"
-              sub="Имя и аватар пришли от провайдера входа. Пароля здесь нет."
-            />
+            <PageHeading title="Профиль" sub={SUB} />
             {query.isPending ? <ListSkeleton rows={3} /> : null}
-            {!query.isPending && query.error ? (
-              <FailureNotice
-                message={(query.error as Error).message}
-                onRetry={() => void query.refetch()}
-              />
+            {failure ? (
+              <FailureNotice message={failure.message} onRetry={() => void query.refetch()} />
             ) : null}
             {view ? (
-              <>
-                <Panel first>
-                  <PersonHead
-                    name={view.name}
-                    rating={view.rating}
-                    line={view.line}
-                    action={
-                      <Button tone="ghost" onClick={() => onSignOut?.()}>
-                        Выйти
-                      </Button>
-                    }
-                  />
-                </Panel>
-                <Shortcuts shortcuts={view.shortcuts} />
-                <SupplierApplication
-                  state={view.supplier}
-                  onApply={() => navigate(ROUTES.supplierApplication)}
-                />
-                <MyRequests requests={view.requests} />
-              </>
+              <ProfileSections view={view} identity={identity} storefront={storefront.data} />
             ) : null}
           </PageSection>
         </Container>

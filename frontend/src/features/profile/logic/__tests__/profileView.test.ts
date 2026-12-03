@@ -5,6 +5,7 @@ import type { ProfileWire } from '../../api/profileApi'
 const wire: ProfileWire = {
   id: 'u1',
   name: 'Михаил',
+  avatar_url: null,
   rating: 4.8,
   deals_count: 12,
   reviews_count: 9,
@@ -61,10 +62,16 @@ describe('профиль', () => {
       badge: 'заявка на рассмотрении с 24 августа',
       tone: 'wait',
       invitation: false,
+      approved: false,
     })
     expect(
       toProfileView({ ...wire, supplier_status: 'none', supplier_applied_at: null }).supplier,
-    ).toEqual({ badge: null, tone: 'info', invitation: true })
+    ).toEqual({ badge: null, tone: 'info', invitation: true, approved: false })
+  })
+
+  it('одобренной роли профиль поставщика уже принадлежит', () => {
+    const view = toProfileView({ ...wire, supplier_status: 'approved', supplier_applied_at: null })
+    expect(view.supplier.approved).toBe(true)
   })
 
   it('заявка на привоз называет бюджет, дату и число откликов', () => {

@@ -1,11 +1,11 @@
 // Полноэкранный просмотр. Закрывается по Escape и по клику вне кадра — на телефоне это
 // единственные два жеста, которые человек пробует, не глядя на кнопки.
-import { useEffect } from 'react'
-import { Placeholder } from '../../../shared/ui/Placeholder'
-import { Shot } from './Gallery'
-import styles from './Gallery.module.css'
+import { LightboxStage } from './LightboxStage'
+import { LightboxStrip } from './LightboxStrip'
+import { useLightboxKeys } from '../useLightboxKeys'
+import styles from './Lightbox.module.css'
 
-interface Props {
+interface LightboxProps {
   photos: string[]
   total: number
   current: number
@@ -13,18 +13,9 @@ interface Props {
   onClose: () => void
 }
 
-export function Lightbox({ photos, total, current, onCurrent, onClose }: Props) {
+export function Lightbox({ photos, total, current, onCurrent, onClose }: LightboxProps) {
   const step = (delta: number) => onCurrent((current + delta + photos.length) % photos.length)
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-      if (event.key === 'ArrowRight') step(1)
-      if (event.key === 'ArrowLeft') step(-1)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+  useLightboxKeys(onClose, step)
 
   return (
     <div className={styles.lightbox} role="dialog" aria-modal="true" data-testid="lightbox">
@@ -37,39 +28,12 @@ export function Lightbox({ photos, total, current, onCurrent, onClose }: Props) 
           ✕
         </button>
       </div>
-      <div className={styles.stage}>
-        <button
-          type="button"
-          className={styles.round}
-          onClick={() => step(-1)}
-          aria-label="Предыдущее фото"
-        >
-          ‹
-        </button>
-        <Placeholder className={styles.stageShot}>
-          <Shot url={photos[current]} caption={`фотография ${current + 1} из ${total}`} />
-        </Placeholder>
-        <button
-          type="button"
-          className={styles.round}
-          onClick={() => step(1)}
-          aria-label="Следующее фото"
-        >
-          ›
-        </button>
-      </div>
-      <div className={styles.strip}>
-        {photos.map((url, index) => (
-          <button
-            key={url + index}
-            type="button"
-            className={[styles.stripShot, index === current ? styles.current : ''].join(' ')}
-            onClick={() => onCurrent(index)}
-          >
-            <Shot url={url} caption={String(index + 1)} />
-          </button>
-        ))}
-      </div>
+      <LightboxStage
+        photo={photos[current]}
+        caption={`фотография ${current + 1} из ${total}`}
+        onStep={step}
+      />
+      <LightboxStrip photos={photos} current={current} onCurrent={onCurrent} />
     </div>
   )
 }

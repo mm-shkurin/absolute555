@@ -3,10 +3,13 @@
 // Клиент знает только форму провода. Ни одного правила о том, что показать человеку,
 // здесь нет — это решает фича.
 import { send } from '../send'
+import { sendPublic } from '../sendPublic'
 import { BACKEND } from './paths'
+import { isSaleCarBody } from './bodyGuards'
 import type { FeedFilters, FeedPageWire, RevealedPhone } from './feedContract'
 import type { RejectionLabel } from './moderationContract'
 import type {
+  ListingKind,
   DocumentLinkWire,
   GalleryWire,
   SaleCarPatch,
@@ -34,7 +37,7 @@ function feedQuery(filters: FeedFilters): string {
 
 /** Лента по контракту истории 7: страница, точный счётчик, фильтры и сортировка. */
 export function fetchFeed(filters: FeedFilters = {}, signal?: AbortSignal) {
-  return send<FeedPageWire>(`${BACKEND.saleCar.published}${feedQuery(filters)}`, { signal })
+  return sendPublic<FeedPageWire>(`${BACKEND.saleCar.published}${feedQuery(filters)}`, { signal })
 }
 
 /** Телефон — отдельный запрос, а не поле выдачи: полем телефоны всей площадки
@@ -56,12 +59,17 @@ export function fetchMyListings(status?: SaleCarStatus, signal?: AbortSignal) {
 /** Чужое неопубликованное объявление сервер отдаёт как ненайденное — это одно и то же
  *  и снаружи неразличимо намеренно. */
 export function fetchListing(saleCarId: string, signal?: AbortSignal) {
-  return send<SaleCarWire>(BACKEND.saleCar.one(saleCarId), { signal })
+  return sendPublic<SaleCarWire>(BACKEND.saleCar.one(saleCarId), { signal, guard: isSaleCarBody })
 }
 
-/** Черновик заводится пустым: полей в запросе нет, они дописываются правкой. */
-export function createDraft() {
-  return send<SaleCarWire>(BACKEND.saleCar.draft, { method: 'POST' })
+/** Черновик заводится пустым: полей в запросе нет, они дописываются правкой. Кроме
+ *  вида — он выбирается здесь и потом не меняется. Привоз заводит только поставщик,
+ *  чужая роль получает `403 NOT_AN_IMPORTER`. */
+export function createDraft(kind: ListingKind = 'stock') {
+  return send<SaleCarWire>(BACKEND.saleCar.draft, {
+    method: 'POST',
+    body: { listing_kind: kind },
+  })
 }
 
 export function patchListing(saleCarId: string, patch: SaleCarPatch) {
@@ -94,6 +102,15 @@ export function attachSts(saleCarId: string, file: File) {
   const form = new FormData()
   form.append('file', file)
   return send<StsAcceptedWire>(BACKEND.saleCar.sts(saleCarId), { method: 'POST', body: form })
+}
+
+/** Распознавание по вписанному VIN. Форма ответа та же, что у снимка: принято сразу,
+ *  исход приезжает потоком — экран не различает, чем распознавание было запущено. */
+export function decodeVin(saleCarId: string, vin: string) {
+  return send<StsAcceptedWire>(BACKEND.saleCar.decodeVin(saleCarId), {
+    method: 'POST',
+    body: { vin },
+  })
 }
 
 export function fetchStsLink(saleCarId: string, signal?: AbortSignal) {

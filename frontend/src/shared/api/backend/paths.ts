@@ -23,9 +23,15 @@ export const BACKEND = {
     oauthExchange: `${V1}/auth/oauth/exchange`,
     refresh: `${V1}/auth/refresh`,
     guestLogin: `${V1}/auth/guest/login`,
+    // Выход отзывает токены на сервере. Клиент, стирающий ключ у себя, не отвечает на
+    // вопрос «выйти с чужого устройства», а именно за этим кнопку и жмут.
+    logout: `${V1}/auth/logout`,
   },
   user: {
     profile: `${V1}/user/profile`,
+    avatar: `${V1}/user/avatar`,
+    // Удаление своей учётной записи. Без сегмента: ручка висит на корне /user.
+    account: `${V1}/user`,
   },
   catalog: {
     brands: `${V1}/catalog/brands`,
@@ -43,6 +49,9 @@ export const BACKEND = {
       `${V1}/sale_car/${id(saleCarId)}/photos/${id(photoId)}`,
     photoOrder: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/photos/order`,
     sts: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/sts`,
+    // Второй вход в то же распознавание: снимок прочитан, а VIN в нём — нет, и
+    // семнадцать символов вписывает продавец.
+    decodeVin: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/decode-vin`,
     submit: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/submit`,
     withdraw: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/withdraw`,
     sold: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/sold`,
@@ -50,6 +59,14 @@ export const BACKEND = {
     revise: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/revise`,
     approve: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/approve`,
     reject: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/reject`,
+  },
+  thickness: {
+    map: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/thickness`,
+    read: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/thickness/read`,
+    // Панель — часть адреса, а не тело: отсюда идемпотентность PUT и уникальность
+    // «один замер на панель».
+    panel: (saleCarId: string, panel: string) =>
+      `${V1}/sale_car/${id(saleCarId)}/thickness/${id(panel)}`,
   },
   offer: {
     collection: `${V1}/offer/`,
@@ -60,6 +77,7 @@ export const BACKEND = {
     withdraw: (offerId: string) => `${V1}/offer/${id(offerId)}/withdraw`,
   },
   chat: {
+    direct: (userId: string) => `${V1}/chat/dialogs/direct/${id(userId)}`,
     dialogs: `${V1}/chat/dialogs`,
     messages: (dialogId: string) => `${V1}/chat/dialogs/${id(dialogId)}/messages`,
     read: (dialogId: string) => `${V1}/chat/dialogs/${id(dialogId)}/read`,
@@ -76,15 +94,44 @@ export const BACKEND = {
       `${V1}/moderation/complaints/${id(complaintId)}/dismiss`,
     unpublish: (saleCarId: string) => `${V1}/moderation/listings/${id(saleCarId)}/unpublish`,
     complain: (saleCarId: string) => `${V1}/sale_car/${id(saleCarId)}/complaints`,
+    suppliers: `${V1}/moderation/suppliers`,
+    approveSupplier: (userId: string) => `${V1}/moderation/suppliers/${id(userId)}/approve`,
+    rejectSupplier: (userId: string) => `${V1}/moderation/suppliers/${id(userId)}/reject`,
+  },
+  // Консоль: люди живут под тем же префиксом `/role`, что и роли, — список отвечает
+  // на `/role/users` с самого начала истории проекта.
+  admin: {
+    users: `${V1}/role/users`,
+    user: (userId: string) => `${V1}/role/users/${id(userId)}`,
+    userAudit: (userId: string) => `${V1}/role/users/${id(userId)}/audit`,
+    blockUser: (userId: string) => `${V1}/role/users/${id(userId)}/block`,
+    unblockUser: (userId: string) => `${V1}/role/users/${id(userId)}/unblock`,
+    stats: `${V1}/role/stats`,
   },
   review: {
     ofOffer: (offerId: string) => `${V1}/offer/${id(offerId)}/review`,
+    ofDialog: (dialogId: string) => `${V1}/chat/dialogs/${id(dialogId)}/review`,
     one: (reviewId: string) => `${V1}/review/${id(reviewId)}`,
   },
   seller: {
     one: (userId: string) => `${V1}/seller/${id(userId)}`,
     reviews: (userId: string) => `${V1}/seller/${id(userId)}/reviews`,
     listings: (userId: string) => `${V1}/seller/${id(userId)}/listings`,
+  },
+  supplier: {
+    // Лента одобренных витрин. Открыта всем: витрина и есть публичная страница.
+    collection: `${V1}/supplier`,
+    me: `${V1}/supplier/me`,
+    submit: `${V1}/supplier/me/submit`,
+    cover: `${V1}/supplier/me/cover`,
+    one: (userId: string) => `${V1}/supplier/${id(userId)}`,
+  },
+  request: {
+    collection: `${V1}/request`,
+    mine: `${V1}/request/my`,
+    close: (requestId: string) => `${V1}/request/${id(requestId)}/close`,
+    response: (requestId: string) => `${V1}/request/${id(requestId)}/response`,
+    responses: (requestId: string) => `${V1}/request/${id(requestId)}/responses`,
   },
   role: {
     users: `${V1}/role/users`,

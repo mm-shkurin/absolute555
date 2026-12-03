@@ -12,7 +12,8 @@ from typing import Dict, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.offer.models.offer import Offer, OfferStatus
+from app.features.offer.models.offer import Offer
+from app.features.offer.domain.statuses import OfferStatus
 from app.features.review.models.review import EDIT_WINDOW_HOURS, Review
 from app.features.listing.models.sale_car import SaleCars
 from app.features.account.models.users import Users
@@ -30,7 +31,7 @@ def as_uuid(value: str, field: str) -> uuid.UUID:
     try:
         return uuid.UUID(str(value))
     except (ValueError, AttributeError, TypeError):
-        raise MalformedIdentifier(field)
+        raise MalformedIdentifier(field) from None
 
 
 def editable_until(review: Review) -> Optional[datetime]:
@@ -65,7 +66,7 @@ class ReviewService:
 
         # In the same transaction as the review: an aggregate written afterwards is an
         # aggregate that a failure between the two writes leaves permanently wrong.
-        await self._recount(seller_id)
+        await self.recount(seller_id)
         await self.db.commit()
         await self.db.refresh(review)
         return review
@@ -93,7 +94,7 @@ class ReviewService:
             review.text = changes["text"] or None
 
         await self.db.flush()
-        await self._recount(review.seller_id)
+        await self.recount(review.seller_id)
         await self.db.commit()
         await self.db.refresh(review)
         return review
@@ -131,7 +132,7 @@ class ReviewService:
             raise DealNotClosed(offer.status)
         return offer, seller_id
 
-    async def _recount(self, seller_id) -> None:
+    async def recount(self, seller_id) -> None:
         counted = await self.db.execute(
             select(func.avg(Review.rating), func.count(Review.review_id)).where(
                 Review.seller_id == seller_id

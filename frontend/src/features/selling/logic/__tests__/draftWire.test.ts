@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { toDraft, toPatch } from '../draftWire'
 import { EMPTY_DRAFT } from '../draft'
+import { toDraft, toPatch } from '../draftWire'
 import type { SaleCarWire } from '../../../../shared/api/backend/saleCarContract'
 
 const car = (over: Partial<SaleCarWire> = {}): SaleCarWire => ({
   sale_car_id: 'c1',
   user_id: 'u1',
   vin: null,
+  body_number: null,
   brand: null,
   model: null,
   mark_raw: null,
@@ -28,13 +29,22 @@ const car = (over: Partial<SaleCarWire> = {}): SaleCarWire => ({
   updated_at: null,
   preview_photo_url: null,
   photos: [],
+  phone_visible: true,
+  chat_allowed: true,
+  offers_visible: false,
+  moderation: null,
   autofill: null,
   seller: null,
+  thickness: null,
+  listing_kind: 'stock',
+  import_country: null,
+  delivery_days: null,
+  turnkey_price: null,
   ...over,
 })
 
 describe('черновик с провода', () => {
-  it('помечает распознанные марку и модель как пришедшие из документа', () => {
+  it('помечает распознанные марку и модель как заполненные приложением', () => {
     const draft = toDraft(
       car({
         brand: 'Toyota',
@@ -47,8 +57,26 @@ describe('черновик с провода', () => {
         },
       }),
     )
-    expect(draft.brand).toEqual({ value: 'Toyota', source: 'document' })
-    expect(draft.model.source).toBe('document')
+    expect(draft.brand).toEqual({ value: 'Toyota', source: 'recognized' })
+    expect(draft.model.source).toBe('recognized')
+  })
+
+  // История 20: пометка ставится только там, где источник подтвердил сервер. Год, коробка,
+  // мощность и VIN своего источника на проводе не имеют, и метка на них была бы догадкой.
+  it('не помечает распознанным то, чей источник сервер не назвал', () => {
+    const draft = toDraft(
+      car({
+        year: 2012,
+        transmission: 'АКПП',
+        engine_power: 367,
+        vin: 'XW8ZZZ61ZJG012345',
+        autofill: { state: 'done', brand_source: 'ocr', model_source: 'ocr', updated_at: null },
+      }),
+    )
+    expect(draft.year).toEqual({ value: '2012', source: 'manual' })
+    expect(draft.transmission.source).toBe('manual')
+    expect(draft.enginePower.source).toBe('manual')
+    expect(draft.vin.source).toBe('manual')
   })
 
   it('поле, переписанное продавцом, перестаёт быть распознанным', () => {
@@ -91,5 +119,24 @@ describe('черновик на провод', () => {
     })
     expect(patch).toMatchObject({ mark_raw: 'Toyota', model_raw: 'Camry' })
     expect(patch.brand_id).toBeUndefined()
+  })
+
+  it('привоз кладёт в правку страну, срок и цену под ключ', () => {
+    const patch = toPatch({
+      ...EMPTY_DRAFT,
+      kind: 'import',
+      importCountry: 'Япония',
+      deliveryDays: '60',
+      turnkeyPrice: '6690000',
+    })
+    expect(patch.import_country).toBe('Япония')
+    expect(patch.delivery_days).toBe(60)
+    expect(patch.turnkey_price).toBe(6690000)
+  })
+
+  it('машина в наличии полей привоза не отправляет, даже если они заполнены', () => {
+    const patch = toPatch({ ...EMPTY_DRAFT, importCountry: 'Япония', deliveryDays: '60' })
+    expect(patch.import_country).toBeUndefined()
+    expect(patch.delivery_days).toBeUndefined()
   })
 })

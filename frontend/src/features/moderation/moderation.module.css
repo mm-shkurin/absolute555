@@ -81,10 +81,20 @@
   font-size: 14px;
 }
 
+/* Модератор смотрит ту же карточку, что и покупатель, — значит и пропорция та же, 16/10.
+   `overflow` и `min-height` обязательны: `aspect-ratio` уступает содержимому, и
+   вертикальный снимок раздвигал бы предпросмотр по своей высоте. */
 .preview {
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 10;
+  /* Обложка с адресом — это сам <img> с этим классом, а не обёртка вокруг него: без
+     ширины снимок берёт натуральную и вылезает за карточку. */
+  display: block;
+  width: 100%;
+  object-fit: cover;
   border-radius: var(--radius-surface);
   margin-bottom: 10px;
+  overflow: hidden;
+  min-height: 0;
 }
 
 .facts {
@@ -157,4 +167,28 @@
   .item {
     grid-template-columns: 72px 1fr;
   }
+}
+
+/* Полоса разделов модерации: одна строка над заголовком, чтобы переход стоил одного
+   нажатия, а не набора адреса. */
+.sections {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 18px;
+}
+
+.section {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.sectionCurrent {
+  background: var(--bg-selected);
+  color: var(--text-accent);
+  font-weight: 600;
 }

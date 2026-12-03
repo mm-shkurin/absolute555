@@ -10,15 +10,17 @@ const SORTS: { value: FeedSort; label: string }[] = [
   { value: 'price-desc', label: 'цена по убыванию' },
 ]
 
-export function FeedHead({
-  query,
-  countText,
-  onChange,
-}: {
+function isFeedSort(value: string): value is FeedSort {
+  return SORTS.some((sort) => sort.value === value)
+}
+
+interface FeedHeadProps {
   query: FeedQuery
   countText: string
   onChange: (query: FeedQuery) => void
-}) {
+}
+
+export function FeedHead({ query, countText, onChange }: FeedHeadProps) {
   return (
     <div className={styles.head} data-testid="feed-head">
       <ChannelTabs current="available" />
@@ -30,7 +32,12 @@ export function FeedHead({
         Сортировка
         <select
           value={query.sort}
-          onChange={(event) => onChange({ ...query, sort: event.target.value as FeedSort })}
+          onChange={(event) =>
+            onChange({
+              ...query,
+              sort: isFeedSort(event.target.value) ? event.target.value : query.sort,
+            })
+          }
         >
           {SORTS.map((sort) => (
             <option key={sort.value} value={sort.value}>

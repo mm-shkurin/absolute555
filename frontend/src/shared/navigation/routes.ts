@@ -24,15 +24,23 @@ export const ROUTES = {
   // Личное. Стена входа поднимается ровно в четырёх местах (UserFlows, поток 1), поэтому
   // защищённых маршрутов немного — почти всё публично и меняет лишь набор кнопок.
   selling: '/sell',
+  // Тот же мастер, другой канал: вид объявления выбирается адресом входа, потому что
+  // сменить его потом нельзя.
+  sellingImport: '/sell?kind=import',
   // Продолжение начатого черновика. Отдельный адрес, а не состояние мастера: «Продолжить»
   // из «Моих объявлений» должно открываться по ссылке и переживать перезагрузку.
   sellingDraft: (id = ':saleCarId') => `/sell/${id}`,
+  // Заполнение карты замеров — отдельный адрес от покупательской карты: там читают,
+  // здесь пишут, и права у этих экранов разные.
+  sellingThickness: (id = ':saleCarId') => `/sell/${id}/thickness`,
   myListings: '/my/listings',
   offers: '/my/offers',
   chats: '/my/chats',
   chat: (id = ':chatId') => `/my/chats/${id}`,
   profile: '/my/profile',
   supplierApplication: '/my/supplier-application',
+  // Витрина поставщика: заполняется после одобрения роли и проходит свою модерацию.
+  supplierProfile: '/my/supplier-profile',
   newImportRequest: '/import-requests/new',
 
   // Возврат от провайдера. Адрес зарегистрирован у Яндекса — менять его нельзя,
@@ -44,4 +52,14 @@ export const ROUTES = {
   moderationQueue: '/moderation/queue',
   moderationComplaints: '/moderation/complaints',
   moderationRoles: '/moderation/supplier-applications',
+  moderationSuppliers: '/moderation/suppliers',
+  // Консоль стоит рядом с разделами модерации, а не отдельным кабинетом: человек, который
+  // разбирает жалобу, закрывает по ней доступ, и уводить его в другое место значит
+  // разрывать одно действие надвое.
+  // Куда попадает тот, кому закрыли доступ: свой адрес, а не плашка поверх экрана,
+  // иначе человек остаётся на странице, которая ему уже ничего не покажет.
+  accessClosed: '/access-closed',
+  adminSummary: '/moderation',
+  adminPeople: '/moderation/people',
+  adminPerson: (id = ':userId') => `/moderation/people/${id}`,
 } as const

@@ -1,11 +1,13 @@
 // Диалоги и сообщения в том виде, в каком их читают: время коротко, дни разделены, своё
 // и чужое различимо.
 import { formatPrice } from '../../../shared/format/money'
+import { ROUTES } from '../../../shared/navigation/routes'
 import type { ChatWire, MessageWire } from '../api/chatsApi'
 
 export interface DialogView {
   id: string
   name: string
+  avatarUrl: string | null
   when: string
   listingTitle: string
   preview: string
@@ -22,8 +24,14 @@ export interface MessageView {
 
 export interface ConversationHeader {
   name: string
+  photoUrl: string | null
+  /** Пусто у переписки по заявке: вести некуда, объявления за спросом ещё нет. */
   listingId: string
   subtitle: string
+  /** Страница собеседника с отзывами: продавца — по объявлению, поставщика — по заявке. */
+  counterpartHref: string | null
+  /** Подпись кнопки отзыва. Пусто у отвечающего: оценивает только спрашивавший. */
+  reviewLabel: string | null
 }
 
 const TIME = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -42,6 +50,7 @@ export function toDialogs(chats: ChatWire[], now: Date): DialogView[] {
   return chats.map((chat) => ({
     id: chat.id,
     name: chat.counterparty_name,
+    avatarUrl: chat.counterparty_avatar,
     // Диалог заводится вместе с предложением по цене и до первого сообщения пуст: времени
     // у него нет, и `new Date('')` уронил бы форматирование вместе со всем списком.
     when: chat.last_message_at ? shortWhen(new Date(chat.last_message_at), now) : '',
@@ -52,10 +61,25 @@ export function toDialogs(chats: ChatWire[], now: Date): DialogView[] {
 }
 
 export function toHeader(chat: ChatWire): ConversationHeader {
+  const budget = chat.listing_price > 0 ? ` · до ${formatPrice(chat.listing_price)}` : ''
   return {
     name: chat.counterparty_name,
+    // У переписки не по объявлению фото машины нет: в шапке — лицо собеседника, у
+    // покупателя в прямой переписке это фото витрины.
+    photoUrl: chat.subject === 'listing' ? chat.listing_photo : chat.counterparty_avatar,
     listingId: chat.listing_id,
-    subtitle: `${chat.listing_title} · ${formatPrice(chat.listing_price)}`,
+    counterpartHref: chat.counterparty_id
+      ? chat.subject !== 'listing'
+        ? ROUTES.supplier(chat.counterparty_id)
+        : ROUTES.seller(chat.counterparty_id)
+      : null,
+    reviewLabel: chat.review_id ? 'Изменить отзыв' : chat.can_review ? 'Оставить отзыв' : null,
+    subtitle:
+      chat.subject === 'direct'
+        ? chat.listing_title
+        : chat.subject === 'request'
+        ? `${chat.listing_title}${budget}`
+        : `${chat.listing_title} · ${formatPrice(chat.listing_price)}`,
   }
 }
 

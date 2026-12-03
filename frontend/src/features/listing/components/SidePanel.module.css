@@ -61,7 +61,7 @@
    как обычный блок, и человек не понимает, что именно от него скрыто. */
 .locked {
   margin-top: 12px;
-  padding: 18px;
+  padding: 16px;
   border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-surface);
   background: var(--bg-sunken);
@@ -82,8 +82,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 14px;
-  padding: 14px 16px;
+  margin-top: 12px;
+  padding: 16px;
   border-radius: var(--radius-surface);
   background: var(--bg-inverse);
   color: var(--text-inverse);
@@ -123,14 +123,6 @@
   align-items: center;
 }
 
-.avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--border-subtle);
-  flex: none;
-}
-
 .sellerName {
   font-weight: 700;
   font-size: 16px;
@@ -153,10 +145,10 @@
 .mobileBar {
   display: none;
   position: sticky;
-  bottom: 0;
+  bottom: var(--tabbar-height);
   z-index: 25;
   gap: 8px;
-  padding: 10px 14px 22px;
+  padding: 10px 14px;
   background: color-mix(in srgb, var(--bg-header) 96%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--border-subtle);

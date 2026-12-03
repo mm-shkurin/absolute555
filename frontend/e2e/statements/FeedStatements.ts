@@ -39,6 +39,17 @@ export class FeedStatements {
     }
   }
 
+  /** Заглушка держит выбор гостя между переходами: `?guest=1` гасит демо-сессию. */
+  async openAppAsGuest(): Promise<void> {
+    await this.driver.get(`${BASE_URL}/?guest=1`)
+    await waitForVisible(this.driver, 'site-header')
+  }
+
+  async leaveGuestMode(): Promise<void> {
+    await this.driver.get(`${BASE_URL}/?guest=0`)
+    await waitForVisible(this.driver, 'site-header')
+  }
+
   async openFeedFromHeader(): Promise<void> {
     await this.driver.findElement(By.linkText('В наличии')).click()
     await waitForVisible(this.driver, 'feed')
@@ -135,5 +146,48 @@ export class FeedStatements {
     await clickElement(this.driver, await waitForButton(this.driver, sheet, brand))
     await clickElement(this.driver, await waitForButton(this.driver, sheet, 'Все модели'))
     expect(await textOf(this.driver, 'filter-brand')).toContain(brand)
+  }
+
+  // Марки и модели разведены по шагам: выбрал марку — на её месте список моделей, и
+  // вернуться можно строкой сверху. До этого оба списка стояли подряд одним стилем, и
+  // модели читались продолжением марок.
+  async assertModelsReplaceBrands(brand: string): Promise<void> {
+    await clickElement(this.driver, await waitForVisible(this.driver, 'filter-brand'))
+    const sheet = await waitForVisible(this.driver, 'brand-sheet')
+    await clickElement(this.driver, await waitForButton(this.driver, sheet, brand))
+
+    await waitForVisible(this.driver, 'model-list')
+    // Соседняя марка со списка пропала — значит модели встали на их место, а не под них.
+    expect(await textOf(this.driver, 'brand-sheet')).not.toContain('Mazda')
+
+    await clickElement(this.driver, await waitForVisible(this.driver, 'brand-back'))
+    expect(await textOf(this.driver, 'brand-sheet')).toContain('Mazda')
+  }
+
+  // Листание проверяется ростом числа карточек, а не адресом страницы: страницы копятся
+  // в одной колонке, и подмена показанного была бы видна именно здесь.
+  async loadMoreAndAssertGrows(): Promise<void> {
+    const before = await this.cardCount()
+    await clickElement(this.driver, await waitForVisible(this.driver, 'feed-more'))
+    await this.driver.wait(async () => (await this.cardCount()) > before, 8000)
+  }
+
+  async sortBy(value: string): Promise<void> {
+    const head = await waitForVisible(this.driver, 'feed-head')
+    const select = await head.findElement(By.css('select'))
+    await select.findElement(By.css(`option[value="${value}"]`)).click()
+  }
+
+  async assertPricesAscending(): Promise<void> {
+    await this.driver.wait(async () => {
+      const prices = await this.prices()
+      return prices.length > 1 && prices.every((price, index) => index === 0 || prices[index - 1] <= price)
+    }, 8000)
+  }
+
+  private async prices(): Promise<number[]> {
+    const cells = await this.driver.findElements(By.css('[data-testid="listing-price"]'))
+    const texts = await Promise.all(cells.map((cell) => cell.getText()))
+    return texts.map((text) => Number(text.replace(/[^0-9]/g, '')))
   }
 }

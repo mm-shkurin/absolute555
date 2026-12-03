@@ -7,10 +7,13 @@ purpose.
 
 from typing import List
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
 
-from app.db.database import get_db
+from app.core.config_getters import get_paging_settings
+from app.shared.http.paging import page_size as page_size_query
+from app.features.chat.deps import get_chat_reader, get_chat_service
+from app.features.review.deps import get_dialog_review_service
+
 from app.features.chat.schemas.chat import (
     DialogResponse,
     MessagePage,
@@ -20,62 +23,82 @@ from app.features.chat.schemas.chat import (
     ReadResult,
     UnreadCount,
 )
-from app.features.chat.services.chat_errors import ChatError
 from app.features.chat.services.chat_reader import ChatReader
 from app.features.chat.services.chat_service import ChatService
-from app.sse.chat_socket import chat_hub, listener_of
-from app.utils.security import get_current_user
+from app.features.review.services.dialog_review_service import DialogReviewService
+from app.shared.realtime.chat_socket import chat_hub, listener_of
+from app.features.auth.deps import get_current_user
 
-from .chat_http import to_http
-from .chat_view import dialog_view, message_view
+from app.features.chat.api.chat_view import dialog_view, message_view
+
+# Application close codes live in 4000-4999; the last three digits mirror the HTTP status.
+CLOSE_UNAUTHORIZED = 4000 + status.HTTP_403_FORBIDDEN
 
 chat_router = APIRouter()
 
 
 @chat_router.get("/dialogs", response_model=List[DialogResponse])
 async def list_dialogs(
-    db: AsyncSession = Depends(get_db),
+    reader: ChatReader = Depends(get_chat_reader),
+    dialog_review_service: DialogReviewService = Depends(get_dialog_review_service),
     current_user=Depends(get_current_user),
 ):
-    reader = ChatReader(db)
     dialogs = await reader.mine(str(current_user.id))
     last = await reader.last_messages(dialogs)
     unread = await reader.unread_by_dialog(dialogs, str(current_user.id))
+    reviews = await dialog_review_service.by_dialog([dialog.dialog_id for dialog in dialogs])
+    storefronts = await reader.storefronts(dialogs)
     return [
         dialog_view(
             dialog,
             current_user.id,
             unread.get(dialog.dialog_id, 0),
             last.get(dialog.dialog_id),
+            reviews.get(str(dialog.dialog_id)),
+            storefronts.get(str(dialog.seller_id)),
         )
         for dialog in dialogs
     ]
 
 
+@chat_router.post("/dialogs/direct/{user_id}", response_model=DialogResponse)
+async def open_direct(
+    user_id: str,
+    reader: ChatReader = Depends(get_chat_reader),
+    chat_service: ChatService = Depends(get_chat_service),
+    current_user=Depends(get_current_user),
+):
+    """Открыть или найти прямую переписку с человеком — со страницы поставщика."""
+    opened = await chat_service.open_direct(current_user.id, user_id)
+    dialog = await chat_service.dialog_of(str(opened.dialog_id), str(current_user.id))
+    storefronts = await reader.storefronts([dialog])
+    return dialog_view(dialog, current_user.id, 0, storefront=storefronts.get(str(dialog.seller_id)))
+
+
 @chat_router.get("/unread", response_model=UnreadCount)
 async def unread_badge(
-    db: AsyncSession = Depends(get_db),
+    reader: ChatReader = Depends(get_chat_reader),
     current_user=Depends(get_current_user),
 ):
     """One number, because the badge is drawn on every screen."""
-    return {"unread": await ChatReader(db).unread_total(str(current_user.id))}
+    return {"unread": await reader.unread_total(str(current_user.id))}
 
 
 @chat_router.get("/dialogs/{dialog_id}/messages", response_model=MessagePage)
 async def read_messages(
     dialog_id: str,
     page: int = Query(default=1, ge=1),
-    size: int = Query(default=50, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    size: int = Depends(page_size_query(
+        default=get_paging_settings().messages_page_size,
+        most=get_paging_settings().messages_page_max,
+    )),
+    reader: ChatReader = Depends(get_chat_reader),
+    chat_service: ChatService = Depends(get_chat_service),
     current_user=Depends(get_current_user),
 ):
-    service = ChatService(db)
-    try:
-        dialog = await service.dialog_of(dialog_id, str(current_user.id))
-    except ChatError as error:
-        raise to_http(error)
+    dialog = await chat_service.dialog_of(dialog_id, str(current_user.id))
 
-    messages, total = await ChatReader(db).messages(dialog, page, size)
+    messages, total = await reader.messages(dialog, page, size)
     return {
         "items": [message_view(message) for message in messages],
         "total": total,
@@ -88,18 +111,13 @@ async def read_messages(
 async def write_message(
     dialog_id: str,
     body: MessageWrite,
-    db: AsyncSession = Depends(get_db),
+    reader: ChatReader = Depends(get_chat_reader),
+    chat_service: ChatService = Depends(get_chat_service),
     current_user=Depends(get_current_user),
 ):
     """The kind is not a field a client may set: a system line has no human author."""
-    service = ChatService(db)
-    try:
-        dialog = await service.dialog_of(dialog_id, str(current_user.id))
-        message = await service.say(dialog, body.text, author_id=current_user.id)
-    except ChatError as error:
-        raise to_http(error)
-
-    await db.commit()
+    dialog = await chat_service.dialog_of(dialog_id, str(current_user.id))
+    message = await chat_service.post(dialog, body.text, author_id=current_user.id)
     written = message_view(message)
 
     # Serialised through the schema before it goes down the socket: a WebSocket frame is
@@ -115,19 +133,16 @@ async def write_message(
 async def mark_read(
     dialog_id: str,
     body: ReadRequest,
-    db: AsyncSession = Depends(get_db),
+    reader: ChatReader = Depends(get_chat_reader),
+    chat_service: ChatService = Depends(get_chat_service),
     current_user=Depends(get_current_user),
 ):
-    service = ChatService(db)
-    try:
-        dialog = await service.dialog_of(dialog_id, str(current_user.id))
-    except ChatError as error:
-        raise to_http(error)
+    dialog = await chat_service.dialog_of(dialog_id, str(current_user.id))
 
-    marked = await service.mark_read(dialog, str(current_user.id), body.message_ids)
+    marked = await chat_service.mark_read(dialog, str(current_user.id), body.message_ids)
     return {
         "marked": marked,
-        "unread": await ChatReader(db).unread_in(dialog, str(current_user.id)),
+        "unread": await reader.unread_in(dialog, str(current_user.id)),
     }
 
 
@@ -141,7 +156,7 @@ async def chat_socket(socket: WebSocket, token: str = Query(default="")):
     """
     listener = await listener_of(token)
     if listener is None:
-        await socket.close(code=4403)
+        await socket.close(code=CLOSE_UNAUTHORIZED)
         return
 
     await socket.accept()

@@ -6,10 +6,28 @@
 
 /** Чем кончилось чтение фотографии СТС. `unreadable` лечится новым снимком,
  *  `undecoded` — только ручным вводом: поэтому они не слиты в одно значение. */
+import type { ThicknessSummaryWire } from './thicknessContract'
+
 export type AutofillState = 'none' | 'pending' | 'unreadable' | 'undecoded' | 'done'
 
 /** Кто вписал значение. `seller` старше `ocr` и распознаванием не перетирается. */
 export type FieldSource = 'ocr' | 'seller'
+
+/** Машина в наличии или под привоз. Одна лента и один словарь статусов на оба вида:
+ *  покупатель ищет машину, а не канал поставки. */
+export type ListingKind = 'stock' | 'import'
+
+/** Кто решил по объявлению. Имя приходит только модератору: продавцу сервер отдаёт
+ *  `null`, и экран не выдумывает его из роли (история 22). */
+export interface ModeratorWire {
+  user_id: string
+  name: string | null
+}
+
+export interface ModerationWire {
+  decided_at: string | null
+  decided_by: ModeratorWire | null
+}
 
 export type SaleCarStatus = 'draft' | 'moderation' | 'published' | 'rejected' | 'withdrawn' | 'sold'
 
@@ -43,6 +61,9 @@ export interface SaleCarWire {
   sale_car_id: string
   user_id: string
   vin: string | null
+  /** Номер кузова праворульной машины: у неё VIN не выдавали, и опознаётся она этим
+   *  номером. Приходит вместо vin, а не вместе с ним. */
+  body_number: string | null
   /** Из справочника, если марка распознана и связана. */
   brand: string | null
   model: string | null
@@ -60,6 +81,14 @@ export interface SaleCarWire {
   milleage: number | null
   description: string | null
   status: SaleCarStatus
+  listing_kind: ListingKind
+  /** Откуда везут. Только у привоза. */
+  import_country: string | null
+  /** Срок доставки в днях. Только у привоза. */
+  delivery_days: number | null
+  /** Цена под ключ — с доставкой, растаможкой и оформлением. Стоит рядом с ценой, а не
+   *  вместо неё: сравнивают по цене, а платят эту. */
+  turnkey_price: number | null
   reject_reason: string | null
   /** Причина отказа из фиксированного списка: текст говорит одному продавцу, что
    *  исправить, а метка отвечает, что отклоняют чаще всего. */
@@ -70,13 +99,26 @@ export interface SaleCarWire {
   preview_photo_url: string | null
   photos: PhotoWire[]
   autofill: AutofillWire | null
+  /** Решение модератора: когда и, если смотрит модератор, кем. */
+  moderation: ModerationWire | null
+  /** Что продавец открыл покупателю. Телефон и чат включены у нового объявления,
+   *  лента предложений — нет: чужой торг видит владелец, пока продавец не откроет его. */
+  phone_visible: boolean
+  chat_allowed: boolean
+  offers_visible: boolean
   seller: SellerWire | null
+  /** Сводка карты замеров. `null` у объявления без единого замера. */
+  thickness: ThicknessSummaryWire | null
 }
 
 /** Любое подмножество полей. Сервер отвергает неизвестные ключи, а не игнорирует их,
  *  поэтому `status` сюда не входит: он меняется только переходами жизненного цикла. */
 export interface SaleCarPatch {
+  phone_visible?: boolean
+  chat_allowed?: boolean
+  offers_visible?: boolean
   vin?: string
+  body_number?: string
   phone_number?: string
   price?: number
   milleage?: number
@@ -88,6 +130,12 @@ export interface SaleCarPatch {
   year?: number
   transmission?: string
   engine_power?: number
+  /** Поля привоза правятся как остальные; сам вид объявления — нет: он выбран при
+   *  создании, и смена на живом объявлении означала бы, что покупатель торговался за
+   *  машину другого канала. */
+  import_country?: string
+  delivery_days?: number
+  turnkey_price?: number
 }
 
 export interface GalleryWire {

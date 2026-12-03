@@ -11,17 +11,10 @@ from urllib.parse import urlencode
 
 import httpx
 
-from app.core.config import OAuthSettings, YandexSettings
-
-AUTHORIZE_URL = "https://oauth.yandex.ru/authorize"
-TOKEN_URL = "https://oauth.yandex.ru/token"
-INFO_URL = "https://login.yandex.ru/info"
-
-oauth_settings = OAuthSettings()
-
-
-class OAuthFailed(Exception):
-    """The provider refused, answered with nothing usable, or could not be reached."""
+from app.core.config import YandexSettings
+from app.core.config_getters import get_oauth_settings, get_yandex_settings
+from app.features.auth.services.oauth_errors import OAuthFailed
+from app.shared.outbound_http import outbound_client
 
 
 @dataclass(frozen=True)
@@ -35,10 +28,10 @@ class YandexOAuthProvider:
     name = "yandex"
 
     def __init__(self, settings: Optional[YandexSettings] = None):
-        self.settings = settings or YandexSettings()
+        self.settings = settings or get_yandex_settings()
 
     def authorization_url(self, state: str) -> str:
-        return f"{AUTHORIZE_URL}?" + urlencode(
+        return f"{self.settings.yandex_authorize_url}?" + urlencode(
             {
                 "response_type": "code",
                 "client_id": self.settings.yandex_clientid,
@@ -48,13 +41,20 @@ class YandexOAuthProvider:
         )
 
     async def fetch_identity(self, code: str) -> Identity:
-        async with httpx.AsyncClient(timeout=10) as http:
-            token = await self._exchange(http, code)
-            return await self._read_identity(http, token)
+        # Сеть до провайдера рвётся так же буднично, как провайдер отказывает, и для
+        # человека это одно и то же событие. Без этого таймаут уходил наверх и колбэк
+        # отвечал страницей ошибки — а его открывает сам браузер, так что человек
+        # оставался в тупике с уже потраченным кодом и без пути назад ко входу.
+        try:
+            async with outbound_client() as http:
+                token = await self._exchange(http, code)
+                return await self._read_identity(http, token)
+        except httpx.HTTPError as unreachable:
+            raise OAuthFailed(f"the provider could not be reached: {unreachable!r}") from unreachable
 
     async def _exchange(self, http: httpx.AsyncClient, code: str) -> str:
         answer = await http.post(
-            TOKEN_URL,
+            str(self.settings.yandex_token_url),
             data={
                 "grant_type": "authorization_code",
                 "code": code,
@@ -62,21 +62,28 @@ class YandexOAuthProvider:
                 "client_secret": self.settings.yandex_client_secret,
             },
         )
-        if answer.status_code != 200:
+        if not answer.is_success:
             raise OAuthFailed(f"the token endpoint answered {answer.status_code}")
 
-        token = answer.json().get("access_token")
+        try:
+            token = answer.json().get("access_token")
+        except ValueError as unreadable:
+            raise OAuthFailed("the token response was not readable") from unreadable
         if not token:
             raise OAuthFailed("the token response carried no access token")
         return token
 
-    @staticmethod
-    async def _read_identity(http: httpx.AsyncClient, token: str) -> Identity:
-        answer = await http.get(INFO_URL, headers={"Authorization": f"OAuth {token}"})
-        if answer.status_code != 200:
+    async def _read_identity(self, http: httpx.AsyncClient, token: str) -> Identity:
+        answer = await http.get(
+            str(self.settings.yandex_info_url), headers={"Authorization": f"OAuth {token}"}
+        )
+        if not answer.is_success:
             raise OAuthFailed(f"the info endpoint answered {answer.status_code}")
 
-        profile = answer.json()
+        try:
+            profile = answer.json()
+        except ValueError as unreadable:
+            raise OAuthFailed("the info response was not readable") from unreadable
         subject = profile.get("id")
         if not subject:
             # Without a stable subject there is nothing to recognise this person by next
@@ -92,7 +99,7 @@ class FakeOAuthProvider:
     name = "yandex"
 
     def authorization_url(self, state: str) -> str:
-        return f"{oauth_settings.oauth_frontend_callback_url}?fake=1&state={state}"
+        return f"{get_oauth_settings().oauth_frontend_callback_url}?fake=1&state={state}"
 
     async def fetch_identity(self, code: str) -> Identity:
         if code.startswith("refuse"):
@@ -101,7 +108,7 @@ class FakeOAuthProvider:
 
 
 def provider_for(name: Optional[str] = None):
-    chosen = name or oauth_settings.oauth_provider
+    chosen = name or get_oauth_settings().oauth_provider
     if chosen == "fake":
         return FakeOAuthProvider()
     return YandexOAuthProvider()

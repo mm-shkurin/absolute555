@@ -20,7 +20,9 @@
 
 .layout {
   display: grid;
-  grid-template-columns: 1fr 380px;
+  /* `minmax(0, …)`, а не `1fr`: колонка `1fr` не уже содержимого, и снимок в полную
+     ширину исходника выталкивал страницу за край телефона. */
+  grid-template-columns: minmax(0, 1fr) 380px;
   gap: 32px;
   align-items: start;
   padding: 24px 0 90px;
@@ -106,7 +108,7 @@
 
 @media (max-width: 1023px) {
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     padding: 12px 0 100px;
   }
@@ -116,4 +118,28 @@
   .specs {
     grid-template-columns: 1fr;
   }
+}
+
+/* Вход в жалобу словом, а не значком. Три точки в углу человек не нашёл: подписи у них
+   нет, а `title` виден только под мышью и не существует на телефоне.
+   Стоит внизу: пожаловаться решают, дочитав объявление, а не открыв его. */
+.complain {
+  display: block;
+  margin: 16px auto 0;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.complain:hover {
+  color: var(--status-bad-ink);
+}
+
+/* Живая схема вместо заглушки: ширина — блока, высоту держит сама схема. */
+.mapTeaserLive {
+  margin: 4px 0 12px;
 }

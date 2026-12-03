@@ -41,13 +41,39 @@ class MessagePage(BaseModel):
     size: int
 
 
+class RequestCard(BaseModel):
+    """Заявка, на которую откликнулся поставщик, — шапка такой переписки."""
+
+    request_id: UUID
+    brand: Optional[str] = None
+    model: Optional[str] = None
+    year_from: Optional[int] = None
+    budget_max: Optional[float] = None
+    status: str
+
+
+class StorefrontCard(BaseModel):
+    """Витрина, в которую обращается прямая переписка: к ней, а не к человеку, пишет покупатель."""
+
+    user_id: UUID
+    company_name: Optional[str] = None
+    cover_url: Optional[str] = None
+
+
 class DialogResponse(BaseModel):
     dialog_id: UUID
-    sale_car_id: UUID
+    # Пусто у переписки по заявке: спрос — не объявление, машины за ним ещё нет.
+    sale_car_id: Optional[UUID] = None
     listing: Optional[FeedCard] = None
+    request: Optional[RequestCard] = None
+    storefront: Optional[StorefrontCard] = None
     counterpart: Optional[Seller] = None
     last_message: Optional[MessageResponse] = None
     unread: int = 0
+    # Оценивает спрашивавший: покупатель — продавца, автор заявки — поставщика. Отвечающему
+    # кнопка не нужна, и сервер говорит это сам, а не оставляет экрану угадывать по ролям.
+    can_review: bool = False
+    review_id: Optional[UUID] = None
 
 
 class ReadResult(BaseModel):

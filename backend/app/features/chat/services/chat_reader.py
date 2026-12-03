@@ -1,7 +1,6 @@
 """Reading conversations for the screens: the list, the messages, the counts.
 
-Split from `chat_service` when that file passed the 200-line limit, along the line
-already in it: that one changes conversations, this one only asks about them.
+`chat_service` changes conversations; this module only asks about them.
 
 Every count here asks the same question — messages this person has not read and did not
 write — and asks it in one query per screen rather than one per row. Twenty conversations
@@ -16,11 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.features.chat.models.chat import Dialog, Message
+from app.features.importing.models.request import BuyerRequest
+from app.features.importing.models.supplier import SupplierProfile, SupplierStatus
 from app.features.listing.models.sale_car import SaleCars
 
 WITH_LISTING_AND_PEOPLE = (
     selectinload(Dialog.listing).selectinload(SaleCars.brand),
     selectinload(Dialog.listing).selectinload(SaleCars.model),
+    selectinload(Dialog.request).selectinload(BuyerRequest.brand),
+    selectinload(Dialog.request).selectinload(BuyerRequest.model),
     selectinload(Dialog.buyer),
     selectinload(Dialog.seller),
 )
@@ -129,3 +132,23 @@ class ChatReader:
         )
         return counted.scalar_one()
 
+    async def storefronts(self, dialogs) -> dict:
+        """Витрины, в которые обращаются прямые переписки, — одним запросом на список.
+
+        Только опубликованные: неодобренное название не должно появиться у покупателя в
+        чате раньше, чем на витрине.
+        """
+        suppliers = {
+            dialog.seller_id
+            for dialog in dialogs
+            if dialog.sale_car_id is None and dialog.request_id is None
+        }
+        if not suppliers:
+            return {}
+        found = await self.db.execute(
+            select(SupplierProfile).where(
+                SupplierProfile.user_id.in_(suppliers),
+                SupplierProfile.status == SupplierStatus.PUBLISHED.value,
+            )
+        )
+        return {str(profile.user_id): profile for profile in found.scalars()}

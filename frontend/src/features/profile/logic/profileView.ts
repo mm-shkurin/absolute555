@@ -1,5 +1,6 @@
 // Профиль в том виде, в каком он читается: строка под именем, четыре плитки разделов и
 // состояние заявки на роль поставщика.
+import { dayAndMonth } from '../../../shared/format/dates'
 import { formatPrice, pluralize } from '../../../shared/format/money'
 import { ratingLine, reviewsLabel, ratingValue } from '../../../shared/format/rating'
 import type { StatusTone } from '../../../shared/ui/StatusBadge'
@@ -15,6 +16,8 @@ export interface SupplierStateView {
   badge: string | null
   tone: StatusTone
   invitation: boolean
+  /** Роль уже выдана: только тогда есть что заполнять в витрине (история 16). */
+  approved: boolean
 }
 
 export interface ImportRequestView {
@@ -27,7 +30,10 @@ export interface ImportRequestView {
 }
 
 export interface ProfileView {
+  /** Нужен ссылке «Отзывы обо мне» — она ведёт на свою публичную страницу. */
+  id: string
   name: string
+  avatarUrl: string | null
   rating: number | null
   line: string
   shortcuts: ShortcutView[]
@@ -35,11 +41,12 @@ export interface ProfileView {
   requests: ImportRequestView[]
 }
 
-const DATE = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' })
 
 export function toProfileView(wire: ProfileWire): ProfileView {
   return {
+    id: wire.id,
     name: wire.name,
+    avatarUrl: wire.avatar_url,
     rating: wire.rating,
     line: ratingLine(wire.rating, wire.deals_count, wire.member_since),
     shortcuts: shortcuts(wire),
@@ -85,17 +92,24 @@ function supplierState(
   status: SupplierApplicationStatus,
   appliedAt: string | null,
 ): SupplierStateView {
-  const since = appliedAt ? ` с ${DATE.format(new Date(appliedAt))}` : ''
+  const since = appliedAt && dayAndMonth(appliedAt) ? ` с ${dayAndMonth(appliedAt)}` : ''
   if (status === 'pending')
-    return { badge: `заявка на рассмотрении${since}`, tone: 'wait', invitation: false }
-  if (status === 'approved') return { badge: 'вы поставщик', tone: 'ok', invitation: false }
-  if (status === 'rejected') return { badge: 'заявка отклонена', tone: 'bad', invitation: true }
-  return { badge: null, tone: 'info', invitation: true }
+    return {
+      badge: `заявка на рассмотрении${since}`,
+      tone: 'wait',
+      invitation: false,
+      approved: false,
+    }
+  if (status === 'approved')
+    return { badge: 'вы поставщик', tone: 'ok', invitation: false, approved: true }
+  if (status === 'rejected')
+    return { badge: 'заявка отклонена', tone: 'bad', invitation: true, approved: false }
+  return { badge: null, tone: 'info', invitation: true, approved: false }
 }
 
 function toRequestView(wire: ImportRequestWire): ImportRequestView {
   const budget = wire.budget_max === null ? null : `бюджет до ${formatPrice(wire.budget_max)}`
-  const created = `создана ${DATE.format(new Date(wire.created_at))}`
+  const created = `создана ${dayAndMonth(wire.created_at)}`
   return {
     id: wire.id,
     title: wire.title,

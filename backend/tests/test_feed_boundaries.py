@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.conftest import test_session
+from tests.test_feed import _feed
 from tests.test_listing_lifecycle import COMPLETE, _create
 
 pytestmark = pytest.mark.asyncio
@@ -19,12 +20,6 @@ INDEXED = [
     "ix_sale_cars_feed_mileage",
     "ix_sale_cars_feed_published",
 ]
-
-
-def _feed(client, **params):
-    response = client.get("/api/v1/sale_car/list", params=params)
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 def test_should_never_carry_a_phone_number_in_the_feed(client, seller, moderator, catalogue, attach_photo):
@@ -79,13 +74,10 @@ def test_should_treat_a_filter_value_as_data(client, hostile):
 
 
 async def test_should_index_every_column_the_feed_filters_on():
-    try:
-        async with test_session()() as db:
-            found = await db.execute(
-                text("SELECT indexname FROM pg_indexes WHERE tablename = 'sale_cars'")
-            )
-            present = {row[0] for row in found}
-    except Exception as exc:  # noqa: BLE001 - no database says nothing about the indexes
-        pytest.skip(f"no database: {exc}")
+    async with test_session()() as db:
+        found = await db.execute(
+            text("SELECT indexname FROM pg_indexes WHERE tablename = 'sale_cars'")
+        )
+        present = {row[0] for row in found}
 
     assert set(INDEXED) <= present, f"missing: {sorted(set(INDEXED) - present)}"

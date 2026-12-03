@@ -1,0 +1,177 @@
+.cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+/* Число колонок задаёт вызывающий экран, но только на широком: ниже по ширине правила
+   ленты сильнее, поэтому они тоже названы через атрибут. Иначе профиль продавца показал
+   бы три колонки на телефоне. */
+.cards[data-columns='3'] {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.card {
+  display: block;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+
+.card:hover {
+  border-color: var(--border-strong);
+}
+
+/* 16/10, а не 4/3: при 4/3 карточка выходила ≈640 px высотой, и в первый экран попадал
+   один ряд. Два ряда до прокрутки — это про сравнение машин, а не про размер снимка.
+   Пропорция выбрана в мокапе. */
+.photo {
+  aspect-ratio: 16 / 10;
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  /* Без этих двух строк пропорция не держит: `aspect-ratio` уступает содержимому, и
+     вертикальный снимок раздвигал карточку по своей высоте — 348 px вместо 163 при
+     ширине 261. Замерено в браузере. */
+  overflow: hidden;
+  min-height: 0;
+}
+
+.photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.badges {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Бейдж лежит на фотографии, поэтому подложка непрозрачная: на светлом капоте белый текст
+   без подложки исчезает целиком. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-card) 96%, transparent);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.badge::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--measure-ok);
+}
+
+.badge.import::before {
+  background: var(--accent);
+}
+
+.body {
+  padding: 12px 16px 16px;
+}
+
+.title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.title span {
+  color: var(--text-muted);
+  flex: none;
+}
+
+.price {
+  font-size: 19.5px;
+  font-weight: 700;
+  margin: 5px 0 8px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.spec {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.meta {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+@media (max-width: 1240px) {
+  .cards,
+  .cards[data-columns] {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 1023px) {
+  .cards,
+  .cards[data-columns] {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .cards,
+  .cards[data-columns] {
+    grid-template-columns: 1fr;
+  }
+  .photo {
+    aspect-ratio: 16 / 10;
+  }
+
+}
+
+/* Цена под ключ стоит под ценой, а не вместо неё: сравнивают машины по цене, платят эту. */
+.turnkey {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Полоска окрасов: тринадцать отрезков по панелям, цветами схемы кузова. */
+.paintStrip {
+  display: flex;
+  gap: 3px;
+  margin-top: 10px;
+}
+
+.paintStrip i {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+}

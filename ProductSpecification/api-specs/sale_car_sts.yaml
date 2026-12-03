@@ -92,6 +92,98 @@ paths:
             application/json:
               schema: { $ref: 'errors.yaml#/components/schemas/Error' }
 
+  /api/v1/sale_car/{sale_car_id}/decode-vin:
+    parameters:
+      - name: sale_car_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Распознать характеристики по VIN, который вписал продавец
+      operationId: decodeSaleCarVin
+      tags: [sale_car]
+      security: [{ bearerAuth: [] }]
+      description: |
+        Второй вход в то же распознавание. Первый — снимок СТС; этот нужен там, где
+        снимок прочитали, а идентификационный номер из него не разобрали
+        (autofill.state = undecoded): продавец переписывает VIN из документа руками, и
+        распознавать надо по нему.
+
+        Отдельная ручка, а не PATCH объявления с побочным эффектом: правка полей и
+        запуск фоновой задачи — разные действия, и «сохранил VIN» не должно молча
+        означать «запустил задачу».
+
+        Форма ответа та же, что у снимка: 202, задача в очереди, исход приезжает по SSE
+        /api/v1/task/sse/{sale_car_id} и повторяется полем autofill в выдаче
+        объявления.
+
+        Вписанный VIN — выбор продавца, и распознавание его не перетирает: задача
+        читает по нему характеристики, но сам номер оставляет как есть.
+
+        Исходы прежние: pending, undecoded, done. unreadable здесь невозможен по
+        построению — читать нечего, снимка нет; VIN, по которому машина не нашлась, —
+        это undecoded.
+
+        Разрешено в draft и rejected — там же, где разрешена правка полей.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VinDecodeRequest' }
+      responses:
+        '202':
+          description: VIN принят, распознавание поставлено в очередь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StsAccepted' }
+        '401': { $ref: 'errors.yaml#/components/responses/Error' }
+        '404':
+          description: Объявление не найдено или принадлежит другому пользователю.
+          content:
+            application/json:
+              schema: { $ref: 'errors.yaml#/components/schemas/Error' }
+        '409':
+          description: |
+            Статус объявления не допускает правки — VIN принимается только в draft
+            и rejected.
+          content:
+            application/json:
+              schema: { $ref: 'errors.yaml#/components/schemas/Error' }
+        '422':
+          description: |
+            Строка не похожа на VIN. Проверяется до постановки задачи: молчаливая
+            задача, которая через минуту вернёт undecoded, ничего продавцу не говорит.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VinMalformedError' }
+
+  /api/v1/task/sse/{sale_car_id}:
+    parameters:
+      - name: sale_car_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Поток исхода распознавания объявления (SSE)
+      operationId: streamSaleCarTask
+      tags: [sale_car]
+      security: [{ bearerAuth: [] }]
+      description: |
+        Server-Sent Events. Проверяется не только вход, но и право на объявление: поток
+        несёт то, что прочитано с закрытого документа. Чужому — 404.
+      responses:
+        '200':
+          description: Поток событий распознавания
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: 'errors.yaml#/components/responses/Error' }
+        '404':
+          description: Объявление не найдено или вызывающий не может им управлять.
+          content:
+            application/json:
+              schema: { $ref: 'errors.yaml#/components/schemas/Error' }
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -142,6 +234,30 @@ components:
           format: date-time
           nullable: true
           description: Когда исход в последний раз менялся.
+
+    VinDecodeRequest:
+      type: object
+      required: [vin]
+      properties:
+        vin:
+          type: string
+          description: |
+            Семнадцать символов по ISO 3779: латиница и цифры, без букв I, O и Q —
+            их исключили из стандарта, чтобы не путать с единицей и нулём. Пробелы и
+            дефисы отбрасываются, регистр приводится к верхнему.
+          example: XTA210740A1234567
+          pattern: '^[A-HJ-NPR-Z0-9]{17}$'
+
+    VinMalformedError:
+      allOf:
+        - $ref: 'errors.yaml#/components/schemas/Error'
+        - type: object
+          properties:
+            code: { type: string, enum: [VIN_MALFORMED] }
+            details:
+              type: object
+              properties:
+                vin: { type: string, description: Строка, как её прислали. }
 
     StsLink:
       type: object

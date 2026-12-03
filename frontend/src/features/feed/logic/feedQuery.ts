@@ -45,9 +45,13 @@ const numeric = (value?: string): number | undefined => {
   return value?.trim() && Number.isFinite(parsed) ? parsed : undefined
 }
 
-/** Перевод состояния фильтров в параметры ленты. Двух фильтров экрана сервер не знает:
- *  вкладка «под заказ» ждёт истории 17, «с картой замеров» — истории 14, и параметров под
- *  них в контракте нет. Отправлять их наугад значит получить отказ на весь запрос. */
+// Вкладка — это канал поставки: сервер знает `stock` и `import`, а лента одна на оба.
+const KIND_PARAM: Record<FeedTab, 'stock' | 'import'> = {
+  available: 'stock',
+  import: 'import',
+}
+
+/** Перевод состояния фильтров в параметры ленты. */
 export function toFeedFilters(query: FeedQuery, page = 1): FeedFilters {
   return {
     brand_id: query.brand?.trim() || undefined,
@@ -59,6 +63,10 @@ export function toFeedFilters(query: FeedQuery, page = 1): FeedFilters {
     mileage_from: numeric(query.mileageFrom),
     mileage_to: numeric(query.mileageTo),
     transmission: query.transmissions.length > 0 ? query.transmissions : undefined,
+    // Ложное значение не отправляется: `with_thickness_map=false` и отсутствие параметра
+    // для сервера одно и то же, а в адресной строке лишний параметр читается как выбор.
+    kind: KIND_PARAM[query.tab],
+    with_thickness_map: query.withThicknessMap || undefined,
     sort: SORT_PARAM[query.sort],
     page,
   }

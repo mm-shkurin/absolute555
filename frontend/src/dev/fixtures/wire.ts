@@ -7,9 +7,9 @@
 import type { FeedCardWire, FeedPageWire } from '../../shared/api/backend/feedContract'
 import type { OfferWire } from '../../shared/api/backend/offerContract'
 import type { SaleCarWire, SellerWire } from '../../shared/api/backend/saleCarContract'
-import type { UserWire } from '../../shared/api/backend/accountContract'
-import { FEED } from './cars'
-import { PROFILE, offers as offerFixtures } from './people'
+import { FEED, IMPORT_CARS } from './cars'
+import { offers as offerFixtures } from './people'
+import { thicknessSummary } from './thickness'
 
 const HOURS = 3_600_000
 
@@ -46,6 +46,15 @@ export function toCard(car: (typeof FEED)[number]): FeedCardWire {
     status: 'published',
     preview_photo_url: car.photo_url,
     published_at: new Date(Date.now() - 30 * HOURS).toISOString(),
+    thickness: thicknessSummary(car.id),
+    // Привозные позиции живут в тех же фикстурах, отличаясь только каналом: лента одна
+    // на оба вида, и заглушка обязана изображать именно это.
+    listing_kind: car.is_import ? 'import' : 'stock',
+    import_country: car.import_country,
+    // Срок на проводе — число дней; строка «55–70 дней» живёт только в старых
+    // выдуманных фикстурах и до сервера не доезжает.
+    delivery_days: car.is_import ? 60 : null,
+    turnkey_price: car.turnkey_price,
   }
 }
 
@@ -61,12 +70,16 @@ export function feedPage(query: URLSearchParams): FeedPageWire {
   const priceTo = number(query.get('price_to'))
   const yearFrom = number(query.get('year_from'))
   const gearboxes = query.getAll('transmission')
+  const mapped = query.get('with_thickness_map') === 'true'
 
-  let items = FEED.map(toCard).filter((card) => {
+  const kind = query.get('kind')
+  let items = [...FEED, ...IMPORT_CARS].map(toCard).filter((card) => {
+    if (kind && card.listing_kind !== kind) return false
     if (priceFrom !== null && (card.price ?? 0) < priceFrom) return false
     if (priceTo !== null && (card.price ?? 0) > priceTo) return false
     if (yearFrom !== null && (card.year ?? 0) < yearFrom) return false
     if (gearboxes.length > 0 && !gearboxes.includes(card.transmission ?? '')) return false
+    if (mapped && !card.thickness?.is_complete) return false
     return true
   })
 
@@ -88,6 +101,7 @@ export function saleCar(saleCarId: string): SaleCarWire | null {
     // сценариях, и владельцу вместо колонки с торгом показалась бы панель управления.
     user_id: saleCarId === 'l3' ? VIEWER_ID : 'u9',
     vin: 'XW8ZZZ61ZJG012345',
+    body_number: null,
     mark_raw: null,
     model_raw: null,
     engine_power: 249,
@@ -99,9 +113,28 @@ export function saleCar(saleCarId: string): SaleCarWire | null {
     reject_label: null,
     created_at: new Date(Date.now() - 40 * HOURS).toISOString(),
     updated_at: new Date(Date.now() - 30 * HOURS).toISOString(),
-    photos: [],
+    // Три кадра, а не ноль: галерея листается, и сценарий это проверяет. Пустой список
+    // проверял бы только заглушку — то есть случай, когда снимать нечего.
+    photos: [1, 2, 3].map((shot) => ({
+      photo_id: `${saleCarId}-p${shot}`,
+      key: `${saleCarId}/photos/${shot}`,
+      preview_key: `${saleCarId}/previews/${shot}`,
+      url: '/brand/logo.svg',
+      preview_url: '/brand/logo.svg',
+    })),
+    // Опубликованное объявление кто-то одобрил: решение и есть то, что вывело его в
+    // ленту. Имя решившего заглушка не подставляет — сервер отдаёт его модератору, а
+    // не владельцу, и выдуманное здесь имя увело бы экран от правды.
+    phone_visible: true,
+    chat_allowed: true,
+    offers_visible: false,
+    moderation: {
+      decided_at: new Date(Date.now() - 26 * HOURS).toISOString(),
+      decided_by: null,
+    },
     autofill: { state: 'done', brand_source: 'ocr', model_source: 'ocr', updated_at: null },
     seller: seller('u9', 'Дмитрий', 4.8, 12, 15),
+    thickness: thicknessSummary(saleCarId),
   }
 }
 
@@ -126,6 +159,8 @@ export function myCars(): SaleCarWire[] {
       car.status = status
       car.user_id = VIEWER_ID
       car.reject_reason = rejected ? 'Видны номера на фотографиях' : null
+      // Черновик никто не смотрел: решения по нему нет и быть не может.
+      if (status === 'draft') car.moderation = { decided_at: null, decided_by: null }
       car.reject_label = rejected ? 'plate_or_face_visible' : null
       return car
     })
@@ -162,24 +197,4 @@ export function carOffers(saleCarId: string): OfferWire[] {
     can_review: false,
     review_id: null,
   }))
-}
-
-export function user(): UserWire {
-  return {
-    id: VIEWER_ID,
-    tg_id: null,
-    vk_id: null,
-    yandex_id: 'ya-1',
-    device_id: null,
-    tg_json: null,
-    yandex_json: { real_name: PROFILE.name },
-    vk_json: null,
-    guest_json: null,
-    user_type: 'regular',
-    role: 'admin',
-    is_verified: true,
-    is_guest: false,
-    created_at: new Date(Date.now() - 200 * 24 * HOURS).toISOString(),
-    updated_at: null,
-  }
 }

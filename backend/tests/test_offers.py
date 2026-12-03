@@ -8,30 +8,11 @@ alike — so they only exist here.
 
 import uuid
 
-import jwt
 import pytest
 
-from tests.conftest import run_sql
+from tests.conftest import verify_account as _verify
 from tests.test_listing_lifecycle import COMPLETE, _create
-
-
-def _offer(client, headers, listing_id, price=1000000.0):
-    return client.post(
-        "/api/v1/offer/", headers=headers, json={"sale_car_id": listing_id, "price": price}
-    )
-
-
-def _verify(headers):
-    """Turn a guest account into an ordinary one.
-
-    A guest may bid but may not read the bids on their own listing (`forbid_guest`), and
-    this project has no endpoint that verifies an account -- story 13 builds it. Setup
-    reaches for the row, exactly as the moderator fixture does; every assertion still
-    goes over HTTP.
-    """
-    user_id = jwt.decode(headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False})["id"]
-    run_sql("UPDATE users SET is_guest = false WHERE id = :id", {"id": uuid.UUID(user_id)})
-    return headers
+from tests.test_offer_lifecycle import _offer
 
 
 def _settle(client, headers, offer_id, decision):
@@ -44,7 +25,7 @@ def _settle(client, headers, offer_id, decision):
 def published(client, seller, moderator, catalogue, attach_photo):
     """A listing buyers can actually bargain over.
 
-    Story 10 narrowed offers to published listings, so the fixture drives the real path:
+    Offers need a published listing, so the fixture drives the real path:
     fill in, send for review, publish.
     """
     brand_id, model_id = catalogue
@@ -63,7 +44,7 @@ def published(client, seller, moderator, catalogue, attach_photo):
 
 @pytest.fixture
 def buyer(signed_in):
-    """A signed-in person who is not a guest: a guest does not bargain (story 10)."""
+    """A signed-in person who is not a guest: a guest does not bargain."""
     return _verify(signed_in())
 
 

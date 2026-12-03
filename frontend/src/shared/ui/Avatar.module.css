@@ -2,6 +2,8 @@
   border-radius: 50%;
   background: var(--border-subtle);
   flex: none;
+  /* Фотография приходит любой формы: кадрируем по кругу, а не сплющиваем. */
+  object-fit: cover;
 }
 
 .rating {
@@ -31,4 +33,13 @@
 .name {
   font-size: 21px;
   font-weight: 800;
+}
+
+@media (max-width: 520px) {
+  .personBody {
+    min-width: 0;
+  }
+  .name {
+    font-size: 18px;
+  }
 }
