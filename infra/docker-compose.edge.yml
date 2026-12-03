@@ -1,0 +1,40 @@
+# Production edge: TLS-terminating nginx + certbot in front of the app stack.
+# Usage (from infra/):
+#   docker compose -f docker-compose.yml -f docker-compose.edge.yml up -d --build
+#
+# DOMAIN and CERTBOT_EMAIL come from infra/.env. Frontend/MinIO host ports from the
+# base file stay published on the docker bridge; ufw must leave only 22/80/443 open.
+
+services:
+  edge:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./docker/nginx/edge.conf.template:/etc/nginx/edge-templates/edge.conf.template:ro
+      - ./docker/nginx/edge-ssl.conf.template:/etc/nginx/edge-templates/edge-ssl.conf.template:ro
+      - ./docker/nginx/edge-entrypoint.sh:/edge-entrypoint.sh:ro
+      - certbot_www:/var/www/certbot:ro
+      - certbot_certs:/etc/letsencrypt:ro
+    entrypoint: ["/bin/sh", "/edge-entrypoint.sh"]
+    depends_on:
+      - frontend
+      - backend
+      - minio
+
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    volumes:
+      - certbot_www:/var/www/certbot
+      - certbot_certs:/etc/letsencrypt
+    # Idle renew loop; first issuance is infra/init-ssl.sh once DNS points here.
+    entrypoint: /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
+
+volumes:
+  certbot_www:
+  certbot_certs:
